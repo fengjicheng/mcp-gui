@@ -1,0 +1,16 @@
+{
+  "change": "stabilize-debugger-alv-workflows",
+  "phase": "design",
+  "mode": "full",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "75ea9219934d661a47928ec25f9861ea22d220d611a6100109edb0d85a1f5b61",
+  "files": [
+    { "path": "docs/openspec/changes/stabilize-debugger-alv-workflows/proposal.md", "sha256": "d112dfbae744f69e8b19d1c132490a93a8f885f6e2465f44fc9fb07783793ba8" },
+    { "path": "docs/openspec/changes/stabilize-debugger-alv-workflows/design.md", "sha256": "bb3c49358ecb139fe950408799369dee4fa7dd847a7a08c2a29e4bed6e5eded2" },
+    { "path": "docs/openspec/changes/stabilize-debugger-alv-workflows/tasks.md", "sha256": "c35ade2c4f597017a632e251f13c30119667dd5623750434d8b44901fddb8561" },
+    { "path": "docs/openspec/changes/stabilize-debugger-alv-workflows/specs/alv-grid-operations/spec.md", "sha256": "94da72963fe9c0c8974d25a56d26d2214bcfcc231aadb466b4aad0c7d8b8554d" },
+    { "path": "docs/openspec/changes/stabilize-debugger-alv-workflows/specs/debugger-lifecycle/spec.md", "sha256": "67b717256f2531eb26058d715c907854fb81503a689c901a130248c5a164a09a" },
+    { "path": "docs/openspec/changes/stabilize-debugger-alv-workflows/specs/gui-data-export/spec.md", "sha256": "55d3db23e26b1f6d5c9c1314f69ae3f3df3030fe2bd6c18033024af24f2a881c" }
+  ]
+}

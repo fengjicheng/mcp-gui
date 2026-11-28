@@ -1,0 +1,13 @@
+{
+  "change": "simplify-session-manager",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "d5929a6773742370cbc1b9c3401048616bb1b9f4d6bb4841d4455e162b236a30",
+  "files": [
+    { "path": "docs/openspec/changes/simplify-session-manager/proposal.md", "sha256": "ac2a85a364fecaef231f7700273e82d05e6354d2c56ca45ac6905b4411ca84b0" },
+    { "path": "docs/openspec/changes/simplify-session-manager/design.md", "sha256": "e5ab05b3302b7c56f6a6fb48607c6034c4103847e398254c952543628770ea2b" },
+    { "path": "docs/openspec/changes/simplify-session-manager/tasks.md", "sha256": "a0916692600b5c7d604ecca27659c60efb67a96f85db826cc96c0a459f95f268" }
+  ]
+}

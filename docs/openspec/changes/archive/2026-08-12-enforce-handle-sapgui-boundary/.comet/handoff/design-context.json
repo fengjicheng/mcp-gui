@@ -1,0 +1,13 @@
+{
+  "change": "enforce-handle-sapgui-boundary",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "60d1bb2cc96c0fedf4b644d08b4ad5ac08dc6de84edecd8506c103a82cb0ca02",
+  "files": [
+    { "path": "docs/openspec/changes/enforce-handle-sapgui-boundary/proposal.md", "sha256": "98de4cce14b13f086cd658696155af0c567d2503a3115c4776667c581099b5ae" },
+    { "path": "docs/openspec/changes/enforce-handle-sapgui-boundary/design.md", "sha256": "852e66be6787de1e1b091f2b5e0397b084a21c67f7c17d73a39963aa1fdef1ba" },
+    { "path": "docs/openspec/changes/enforce-handle-sapgui-boundary/tasks.md", "sha256": "5a4e3b8b6b0cf2c2786851f362838ec44af09fbd7bbce3ef692fdaa220b7ec15" }
+  ]
+}

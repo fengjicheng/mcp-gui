@@ -1,0 +1,8 @@
+{
+  "openspec_proposal": "docs/openspec/changes/refactor-utils-com-layer/proposal.md",
+  "openspec_design": "docs/openspec/changes/refactor-utils-com-layer/design.md",
+  "openspec_tasks": "docs/openspec/changes/refactor-utils-com-layer/tasks.md",
+  "handoff_context": "docs/openspec/changes/archive/2026-08-15-refactor-utils-com-layer/.comet/handoff/design-context.json",
+  "handoff_markdown": "docs/openspec/changes/archive/2026-08-15-refactor-utils-com-layer/.comet/handoff/design-context.md",
+  "archive_directory": "docs/openspec/changes/archive/2026-08-15-refactor-utils-com-layer"
+}

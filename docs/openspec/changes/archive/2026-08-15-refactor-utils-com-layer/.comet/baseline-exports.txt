@@ -1,0 +1,73 @@
+func BstrFromVariantVal(val int64) string
+func CallMethodString(target interface{}, name string, params ...interface{}) (string, error)
+func CallMethodStringSlice(target interface{}, name string, params ...interface{}) ([]string, error)
+func CallVoidMethod(target interface{}, name string, params ...interface{}) error
+func DetachDispatch(res *ole.VARIANT) *ole.IDispatch
+func DetachIDispatch(disp *ole.IDispatch) *ole.IDispatch
+func GetBoolProperty(target interface{}, propertyName string) (bool, error)
+func GetInt32Property(target interface{}, propertyName string) (int32, error)
+func GetPropertyString(target interface{}, name string, params ...interface{}) (string, error)
+func GetSapGuiExe() (string, error)
+func GetSapLocalConfigPath() (string, error)
+func GetStringProperty(target interface{}, propertyName string) (string, error)
+func IsSAPConnectionStringValid(connStr string) bool
+func IsSapGuiRunning() bool
+func IsVariantNull(res *ole.VARIANT) bool
+func PutVoidProperty(target interface{}, name string, params ...interface{}) error
+func StrictCollectionCount(collection *ComLocator) (int, error)
+func VariantAs[T any](value interface{}) (T, bool)
+func VariantToBool(res *ole.VARIANT) (bool, error)
+func VariantToInt32(res *ole.VARIANT) (int32, error)
+func VariantToString(res *ole.VARIANT) string
+func VariantValueToString(value interface{}) string
+type ComExecutionContext struct {
+func NewComExecutionContext(ctx context.Context, policy ComTaskPolicy) *ComExecutionContext
+func NewScopedComExecutionContext(ctx context.Context, policy ComTaskPolicy, scopeID, sessionID string) *ComExecutionContext
+func (e *ComExecutionContext) Close() error
+type ComLocator struct {
+func CallLocatorMethod(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+func GetLocatorProperty(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+func NewComLocatorByID(id string) *ComLocator
+func NewComLocatorByIDWithContext(id string, execution *ComExecutionContext) *ComLocator
+func NewComLocatorMethod(parent *ComLocator, method string, args ...interface{}) *ComLocator
+func NewComLocatorMethodWithAddReplay(parent *ComLocator, method string, replayAdd *[]interface{}, args ...interface{}) *ComLocator
+func NewComLocatorProperty(parent *ComLocator, property string) *ComLocator
+func StrictCollectionElementAt(collection *ComLocator, index int) (*ComLocator, error)
+func (r *ComLocator) ExecutionContext() *ComExecutionContext
+type ComManager struct {
+func GetComManager() *ComManager
+func (m *ComManager) CallLocatorMethod(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+func (m *ComManager) CallMethodString(target interface{}, name string, params ...interface{}) (string, error)
+func (m *ComManager) CallMethodStringSlice(target interface{}, name string, params ...interface{}) ([]string, error)
+func (m *ComManager) CallMethodValue(target interface{}, name string, params ...interface{}) (interface{}, error)
+func (m *ComManager) CallVoidMethod(target interface{}, name string, params ...interface{}) error
+func (m *ComManager) ClearSTAEventSink() error
+func (m *ComManager) GetLocatorProperty(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+func (m *ComManager) GetPropertyBool(target interface{}, name string, params ...interface{}) (bool, error)
+func (m *ComManager) GetPropertyInt32(target interface{}, name string, params ...interface{}) (int32, error)
+func (m *ComManager) GetPropertyString(target interface{}, name string, params ...interface{}) (string, error)
+func (m *ComManager) GetPropertyValue(target interface{}, name string, params ...interface{}) (interface{}, error)
+func (m *ComManager) IsComConnectionLostError(err error) bool
+func (m *ComManager) IsOleError(err error) (*ole.OleError, bool)
+func (m *ComManager) PutVoidProperty(target interface{}, name string, params ...interface{}) error
+func (m *ComManager) RunInSTA(name string, fn func() (interface{}, error)) (interface{}, error)
+func (m *ComManager) ScriptingEngineOnSTA() (*ole.IDispatch, error)
+func (m *ComManager) SetSTAEventSink(sink interface{}, cp *ole.IConnectionPoint, cookie uint32)
+func (m *ComManager) SetTaskTimeout(timeout time.Duration)
+func (m *ComManager) Start() error
+func (m *ComManager) TaskTimeout() time.Duration
+func (m *ComManager) ToBool(value interface{}) (bool, error)
+func (m *ComManager) ToInt32(value interface{}) (int32, error)
+type ComTaskPolicy uint8
+type IdleSessionIdentity struct {
+func ReadIdleSessionIdentityByID(execution *ComExecutionContext, sessionID string) (IdleSessionIdentity, error)
+type SapProcessInfo struct {
+func GetSapLogonProcessInfo() *SapProcessInfo
+type SapUILandscape struct {
+type SapUILandscapeService struct {
+func GetSapUILandscapeSystems() ([]SapUILandscapeService, error)
+type SessionBusyProbe struct {
+func ProbeSessionBusyByID(execution *ComExecutionContext, sessionID string) (SessionBusyProbe, error)
+type SessionProbePhaseError struct {
+func (e *SessionProbePhaseError) Error() string
+func (e *SessionProbePhaseError) Unwrap() error

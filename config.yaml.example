@@ -1,0 +1,112 @@
+# SAP GUI MCP Server Configuration Example
+# Copy this file to config.yaml and fill in your actual values
+
+# ============================================================================
+# Logging Configuration
+# ============================================================================
+
+# Main application log file path (relative or absolute)
+logFile: "logs/sapguimcp.log"
+
+# Log level: trace, debug, info, warn, error
+logLevel: "debug"
+
+# Log file rotation settings
+logMaxSize: 100      # Maximum size in MB before rotation
+logMaxBackups: 3     # Number of old log files to retain
+logMaxAge: 7         # Maximum days to retain old log files
+
+# ============================================================================
+# MCP Audit Logging
+# ============================================================================
+
+# Enable MCP request/response audit logging (default: true if not set)
+auditLogEnabled: true
+
+# Audit log file path
+auditLogFile: "logs/mcp-audit.log"
+
+# Audit log level: trace, debug, info, warn, error
+auditLogLevel: "debug"
+
+# Directory for storing large MCP response JSON files (when exceeding inline threshold)
+auditResultDir: "logs/audit-results"
+
+# ============================================================================
+# MCP Response Format
+# ============================================================================
+
+# Response text mode for MCP fallback text
+# Options: "toml" (TOML summary), "json" (full JSON), "structured_only" (only structuredContent)
+responseTextMode: "toml"
+
+# ============================================================================
+# Worker Process Configuration
+# ============================================================================
+
+# COM task timeout in seconds (for operations within worker process)
+comTaskTimeoutSeconds: 120
+
+# Worker request timeout in seconds (pipe communication timeout)
+workerRequestTimeoutSeconds: 25
+
+# Worker process startup timeout in seconds
+workerStartupTimeoutSeconds: 5
+
+# Worker process log directory
+workerLogDir: "logs/workers"
+
+# ============================================================================
+# Smart Dispatch Configuration
+# ============================================================================
+
+# Smart dispatch attempts quick worker first, falls back to full worker on timeout
+smartDispatch:
+  enabled: true
+  quickTimeoutSeconds: 3
+  enabledForOperations:
+    - "component/find_by_id"
+    - "inspect/screen"
+
+# ============================================================================
+# SAP GUI Paths
+# ============================================================================
+
+# Path to SAP Logon executable (saplogon.exe)
+sapGuiPath: "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\saplogon.exe"
+
+# Path to SAP shortcut utility (sapshcut.exe)
+sapShcutPath: "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\sapshcut.exe"
+
+# ============================================================================
+# SAP System Configurations
+# ============================================================================
+
+# List of SAP systems (at least one required)
+sapSystem:
+  # Example System 1
+  - sid: "DEV"
+    description: "Development System"
+    connName: "/H/sap-dev.example.com/S/3200"
+    mandt: "100"
+    user: "YOUR_USERNAME"
+    password: "YOUR_PASSWORD"
+    language: "EN"
+
+  # Example System 2
+  - sid: "QAS"
+    description: "Quality Assurance System"
+    connName: "/H/sap-qas.example.com/S/3200"
+    mandt: "200"
+    user: "YOUR_USERNAME"
+    password: "YOUR_PASSWORD"
+    language: "EN"
+
+  # Example System 3 (with router string)
+  - sid: "PRD"
+    description: "Production System"
+    connName: "/H/router.example.com/H/sap-prd.example.com/S/3200"
+    mandt: "300"
+    user: "YOUR_USERNAME"
+    password: "YOUR_PASSWORD"
+    language: "EN"

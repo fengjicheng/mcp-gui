@@ -1,0 +1,13 @@
+{
+  "change": "fix-event-sink-com-safety",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "5d3a5a35e130051e5f94281ce7ed0cd78446bd506bf84f168891b97a9d39667a",
+  "files": [
+    { "path": "docs/openspec/changes/fix-event-sink-com-safety/proposal.md", "sha256": "143d06ad01a3ca117bebcf264db7d34248efbc8375ea5829b03225641478a077" },
+    { "path": "docs/openspec/changes/fix-event-sink-com-safety/design.md", "sha256": "bffa0d4a764ee707705e1d54e80948d79b19d470d8259e229b1443db7ac63621" },
+    { "path": "docs/openspec/changes/fix-event-sink-com-safety/tasks.md", "sha256": "5687867448aa69d2b1b579d6972b17b7a5529fae9286afc1e3566cbd7bd5deac" }
+  ]
+}

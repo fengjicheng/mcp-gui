@@ -1,0 +1,13 @@
+{
+  "change": "decompose-utils-com-manager",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "4565db99e9ebe098bfab09a4dbd6a3a0dccf1c3dce7000b79e41347232ac1a2f",
+  "files": [
+    { "path": "docs/openspec/changes/decompose-utils-com-manager/proposal.md", "sha256": "9bd3c7abe0bb0c5faefb792455549d2b7731990973ee52388d7256a332d38811" },
+    { "path": "docs/openspec/changes/decompose-utils-com-manager/design.md", "sha256": "aebc72e8b87d964a65a2b6d4f2772d45867a365e2e4b620a44a64b6030ead23e" },
+    { "path": "docs/openspec/changes/decompose-utils-com-manager/tasks.md", "sha256": "1086ff7d3d89d853a8d53bea879ede8b8bd394cbc1dfb4538dee3c099f3e61db" }
+  ]
+}

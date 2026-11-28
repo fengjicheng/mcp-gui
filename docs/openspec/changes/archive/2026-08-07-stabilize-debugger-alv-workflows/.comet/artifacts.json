@@ -1,0 +1,9 @@
+{
+  "openspec_proposal": "docs/openspec/changes/stabilize-debugger-alv-workflows/proposal.md",
+  "openspec_design": "docs/openspec/changes/stabilize-debugger-alv-workflows/design.md",
+  "openspec_tasks": "docs/openspec/changes/stabilize-debugger-alv-workflows/tasks.md",
+  "openspec_delta_spec": "docs/openspec/changes/stabilize-debugger-alv-workflows/specs/alv-grid-operations/spec.md",
+  "handoff_context": "docs/openspec/changes/archive/2026-08-07-stabilize-debugger-alv-workflows/.comet/handoff/design-context.json",
+  "handoff_markdown": "docs/openspec/changes/archive/2026-08-07-stabilize-debugger-alv-workflows/.comet/handoff/design-context.md",
+  "archive_directory": "docs/openspec/changes/archive/2026-08-07-stabilize-debugger-alv-workflows"
+}

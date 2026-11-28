@@ -1,0 +1,290 @@
+# SAP GUI MCP Server
+
+基于 Go 实现的 SAP GUI MCP 服务器，通过 SAP GUI Scripting COM 自动化与 SAP GUI 交互，并以 MCP `stdio` 方式提供给 Claude Desktop、Cursor 等客户端使用。
+
+本项目的 SAP GUI 组件行为和能力边界以 `sap_gui_scripting_api8.00PL08.txt` 为准。
+
+## 特性
+
+- 基于 `github.com/mark3labs/mcp-go` 的标准 MCP `stdio` 服务器
+- 基于 SAP GUI Scripting API 8.00 PL08 的组件封装
+- 覆盖会话、事务、元素、树、表格、状态栏、GridView、TableControl 等工具
+- 统一 COM 管理与释放，降低 SAP GUI 自动化中的线程和对象泄漏风险
+- 统一结构化工具返回，兼容 MCP `structuredContent`
+- 增加审计日志，完整记录 AI/MCP 请求与返回原文
+- 日志仅写入文件，不写入 `stdout`，避免破坏 MCP JSON-RPC 通信
+
+## 最近更新
+
+### 审计日志
+
+新增两类日志文件，默认都写入 `logs/`：
+
+- `logs/sap-gui-mcp.log`
+  服务运行日志
+- `logs/mcp-audit.log`
+  MCP 审计日志，记录请求、原始 payload、响应、错误、会话注册/注销
+
+审计日志默认开启，便于后续分析模型调用偏差、组件识别错误和工具准确性问题。
+
+### 结构化返回
+
+工具响应已统一为：
+
+- 文本回退内容
+- `structuredContent`
+- 错误场景下的 `IsError=true`
+
+这让 MCP 客户端和上层模型能更稳定地消费工具输出，而不是只解析文本 JSON。
+
+### stdio 安全
+
+这是一个 `stdio` MCP 服务。`stdout` 只能用于 MCP 协议消息，普通日志不能写入 `stdout`，否则会污染 JSON-RPC 数据流。
+
+当前实现已修复这一点，运行日志与审计日志都只写文件，MCP 框架内部错误通过 `stderr` 输出。
+
+## 主要工具
+
+当前仓库已实现多类 SAP GUI 工具，核心包括：
+
+- 会话管理
+  `get_system_search`、`open_sap_logon_pad`、`sap_gui_get_session_info`、`login_to_sap`
+- 事务与命令
+  `send_command`、`sap_send_key`
+- GUI 探查
+  `inspect_sap_gui`、`find_by_id`、`check_gui_busy`
+- 元素操作
+  `text`、`press_button`、`element_cursor`
+- 选择控件
+  `combo_box`、`checkbox`、`radio_button`
+- 表格与树
+  `table_read`、`table_select`、`table_write`、`table_scroll`
+  `tree`
+- 状态栏
+  `inspect_sap_gui views=["statusbar"]`、`wait_for_processing`
+
+完整注册内容见 [tools_register.go](/D:/sap/myproject/mcp-gui/tools_register.go)。
+
+`session_manage` 只提供 `list` 与 `create`。pending 请求由 worker 的最终完成路径收口，unsafe 状态必须取得 `Busy=false` 证据后才能清除；SAP UI 锁定不作为 MCP 会话恢复手段。
+
+### ABAP Debugger
+
+`abap_debugger` 支持以下动作：
+
+- 信息：`info`
+- 执行控制：`step_into`、`step_over`、`step_out`、`continue`、`stop`
+- 变量：`get_variables`、`get_variable`、`set_variable`、`add_variable_watch`
+- 调用栈：`get_call_stack`、`select_stack_frame`
+- 断点：`get_breakpoints`、`set_breakpoint`、`delete_breakpoint`
+
+断点命中后，原 session 可能进入 Busy/独占状态，新出现并通过验证的 session 才是后续调试目标。`sap_send_key key=F8` 的 handoff response 直接返回 `debug_session_id`、`source_session_id`、`debugger_verification_state` 和 `operation_state`；所有 debugger 动作必须显式使用该 `debug_session_id`。不要继续向旧的 pending/unsafe session 下发普通 GUI 操作；需要查看全 session 状态时使用 `check_gui_busy scope=all_sessions` 或 `session_manage action=list`。
+
+变量、调用栈和 Break./Watchpoints 可见行支持 `GuiGridView`、`GuiTableControl`、`GuiTree`。显式提供 `element_id` 时不会静默换用其他控件；`get_breakpoints` 当前要求显式断点 row control `element_id`，`set_breakpoint`、`delete_breakpoint` 必须提供 `GuiAbapEditor` 的 `element_id` 和 1-based `line`。
+
+执行控制不再同步采集完整调试上下文。控制成功响应只返回动作派发和轻量执行状态，例如：
+
+```json
+{
+  "success": true,
+  "session_id": "con[0]/ses[1]",
+  "control_action": "step_over",
+  "worker_accepted": true,
+  "sap_action_dispatched": true,
+  "dispatch_method": "button",
+  "execution_state": "debugger_ready"
+}
+```
+
+需要位置、系统字段、调用栈或变量时，显式调用 `info`、`get_variables`、`get_call_stack` 等读取动作。默认上下文限制为当前行前后各 `2` 行、`5` 个栈帧、最多 `8` 个非空变量；显式行读取默认 `20` 行并支持 `start_row` 分页。读取成功响应只保留 AI 判断所需的紧凑字段，例如：
+
+```json
+{
+  "success": true,
+  "session_id": "con[0]/ses[1]",
+  "location": {
+    "program": "ZDEMO",
+    "include": "ZDEMO",
+    "event": "START-OF-SELECTION",
+    "line": 159,
+    "code": "READ TABLE lt_data INDEX 1.",
+    "before": [{"line": 158, "code": "..."}],
+    "after": [{"line": 160, "code": "..."}]
+  },
+  "system": {
+    "sy_subrc": "0",
+    "sy_tabix": "1"
+  },
+  "stack": [{"index": 0, "program": "ZDEMO", "line": 159}],
+  "context_complete": true,
+  "context_freshness": "current"
+}
+```
+
+无法安全观察 `SY-SUBRC` 或 `SY-TABIX` 时，对应值返回 `{"observed": false, "reason": "..."}`，不会猜测。`worker_accepted` 与 `sap_action_dispatched` 分别表示 worker 已接收请求和 SAP 动作已经开始；前者不能作为动作已执行的证据。失败响应使用稳定的 `error_code`、`wait_state` 和 `next_action`，不会附带重复的大型 DOM。
+
+## 项目结构
+
+```text
+.
+├── main.go
+├── mcp_audit.go
+├── tools_register.go
+├── config/
+├── handle/
+├── sapgui/
+├── utils/
+├── examples/
+├── logs/
+└── sap_gui_scripting_api8.00PL08.txt
+```
+
+关键目录说明：
+
+- [config](/D:/sap/myproject/mcp-gui/config)
+  配置、日志初始化、配置默认值
+- [handle](/D:/sap/myproject/mcp-gui/handle)
+  MCP 工具处理器
+- [sapgui](/D:/sap/myproject/mcp-gui/sapgui)
+  SAP GUI COM 组件封装
+- [utils](/D:/sap/myproject/mcp-gui/utils)
+  COM 管理与通用工具
+
+## 配置
+
+在程序目录放置 `config.yaml`。
+
+示例：
+
+```yaml
+logFile: "logs/sap-gui-mcp.log"
+logLevel: "info"
+auditLogEnabled: true
+auditLogFile: "logs/mcp-audit.log"
+auditLogLevel: "info"
+auditResultDir: "logs/audit-results"
+responseTextMode: "toml" # toml/json/structured_only
+logMaxSize: 100
+logMaxBackups: 3
+logMaxAge: 7
+
+sapGuiPath: "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\saplogon.exe"
+sapShcutPath: "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\sapshcut.exe"
+
+sapSystem:
+  - sid: "S4X"
+    description: "S/4HANA Sandbox"
+    connName: "S4X"
+    mandt: "100"
+    user: "your_user"
+    password: "your_password"
+    language: "EN"
+```
+
+说明：
+
+- `logFile` 是普通服务日志
+- `auditLogFile` 是 MCP 审计日志
+- `auditLogEnabled` 默认开启；显式设置为 `false` 时关闭审计日志
+- `auditResultDir` 用于保存超过审计日志内联阈值的大型 MCP 返回 JSON
+- `responseTextMode` 控制 MCP fallback text：`toml` 返回 TOML 摘要文本，`json` 返回完整 JSON 文本，`structured_only` 只返回 `structuredContent`
+- `sapGuiPath` 和 `sapShcutPath` 为必填
+- `sapSystem` 至少需要一项
+
+### GUI DOM v3
+
+`inspect_sap_gui` 是首选只读探查入口。默认 `view=screen` 返回小屏幕快照；需要组合读取时传 `views`，例如 `["screen","statusbar","menus","windows"]`；只有显式请求 `views=["tree"]` 时才返回完整 DOM，并可用 `options.tree.depth/root/filter/max_nodes` 控制大小。
+
+`inspect_sap_gui views=["tree"]` 的 `data.tree.dom` 使用紧凑 DOM 结构。读取顺序建议：
+
+1. 先看 `data.tree.dom.important_fields`，这里集中列出默认值、必填项、下拉框当前 key/text、日期字段、checkbox/radio 当前状态。
+2. 再看 `data.tree.dom.actions` 和 `data.tree.dom.areas`，决定下一步可执行按钮、标签页、表格或树操作。
+3. 最后用 `data.tree.dom.nodes` 中的 id 作为工具的 `element_id`；`areas` 只保存节点 id，完整节点属性集中在 `nodes[id]`，`stats` 提供节点和动作数量摘要。
+
+`inspect_sap_gui views=["tree"]` 返回 `data.tree.dom`，不再使用 `schema_version` 字段；默认 `view=screen` 不返回完整 DOM。
+
+也可通过环境变量 `SAP_CONFIG_PATH` 指定配置文件路径。
+
+## 构建
+
+```bash
+go build -o sap-gui-mcp.exe
+go build ./...
+```
+
+## 检查
+
+```bash
+go fmt ./...
+go vet ./...
+go mod tidy
+```
+
+## 运行
+
+### 直接运行
+
+```bash
+sap-gui-mcp.exe
+```
+
+程序会以 MCP `stdio` 模式启动。
+
+### MCP 客户端集成
+
+把可执行文件配置到支持 MCP 的客户端中，以 `stdio` 启动。不要在服务进程外层再包装会向 `stdout` 写额外内容的脚本。
+
+## 开发说明
+
+### 组件与 API 准则
+
+- 新增或修改 SAP GUI 组件时，必须以 `sap_gui_scripting_api8.00PL08.txt` 为铁律
+- 不要虚构 SAP GUI 不存在的方法、属性或事件
+- `GuiGridView`、`GuiTableControl`、`GuiTree` 等类型要严格按实际 API 区分
+
+### 日志准则
+
+- 使用 `log/slog`
+- 不要把业务日志输出到 `stdout`
+- 需要排查模型误调用或工具精度问题时，优先看 `logs/mcp-audit.log`
+- Pipe worker 模式会把隔离进程日志写到 `logs/workers/worker-*.log`；主日志会记录 `request_id`、`worker_pid`、`worker_role` 和 `pipe_name_hash`
+
+### Pipe Worker
+
+Operational notes:
+
+- The MCP coordinator process must not initialize or call SAP GUI COM directly. COM is initialized only inside pipe/debug worker processes.
+- Named Pipes use random pipe names, current-user plus `SYSTEM` pipe ACLs, and an auth-token handshake. A token mismatch, protocol mismatch, connect timeout, decode timeout, worker exit, or heartbeat miss is treated as worker failure.
+- The pipe protocol uses `version`, `request_id`, `kind`, `tool`, `action`, `session_id`, `deadline_ms`, and `payload` in requests; responses include `success`, `wait_state`, `error_code`, `message`, `data`, `worker`, and `elapsed_ms`.
+- Worker logs under `logs/workers/`, audit payloads under `logs/audit-results/`, and local config can contain screen data or credentials. Do not commit them.
+
+Pipe worker 是唯一运行模式。普通命令、按键、按钮、菜单选择、读类工具和调试检测会通过 Windows Named Pipe worker 执行，避免卡死主 MCP stdio 进程。Pipe worker 按 `role + session_id` 长驻复用，主进程只负责 MCP 参数校验、session_id 解析、worker 调度、响应组装和日志；worker 请求超时、心跳失败或 Pipe 断开时，只杀掉对应 worker，下一次调用按重启限流重新拉起。
+
+调试启动按钮/FKey 仍使用 `oneshot` worker：请求派发后允许 worker 独立完成或被超时杀掉，避免占用主 session 的 COM 通道。项目不再提供 `legacy` 主进程 COM fallback。
+
+### 响应准则
+
+工具优先返回结构化内容，建议复用 [handle/response.go](/D:/sap/myproject/mcp-gui/handle/response.go)、[handle/session_helpers.go](/D:/sap/myproject/mcp-gui/handle/session_helpers.go) 和 [handle/worker_dispatch.go](/D:/sap/myproject/mcp-gui/handle/worker_dispatch.go) 中的辅助函数：
+
+- `SuccessResponse`
+- `ErrorResponse`
+- `JSONResponse`
+- `TextResponse`
+
+### 探针脚本
+
+`explore/` 存放开发期 SAP GUI/ABAP Debugger 探针脚本，用于人工比对 Python COM 枚举结果和 Go worker 行为。它不是运行时依赖，脚本输出日志和 `__pycache__` 保持忽略状态，不应作为交付产物提交。
+
+## 相关文件
+
+- [AGENTS.md](/D:/sap/myproject/mcp-gui/AGENTS.md)
+- [CLAUDE.md](/D:/sap/myproject/mcp-gui/CLAUDE.md)
+- [SDK_README.md](/D:/sap/myproject/mcp-gui/SDK_README.md)
+- [sap_gui_scripting_api8.00PL08.txt](/D:/sap/myproject/mcp-gui/sap_gui_scripting_api8.00PL08.txt)
+
+## 依赖
+
+- `github.com/mark3labs/mcp-go`
+- `github.com/go-ole/go-ole`
+- `golang.org/x/sys`
+- `gopkg.in/natefinch/lumberjack.v2`
+- `gopkg.in/yaml.v3`

@@ -1,0 +1,14 @@
+{
+  "change": "simplify-session-state-mirrors",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "4c41967efdea5944b5b61b2c1d591e818d7a4b7e1155f34de81186d5df1f8a32",
+  "files": [
+    { "path": "docs/openspec/changes/simplify-session-state-mirrors/proposal.md", "sha256": "4b11ea2c53126e9120fc48a5b131b4793629c19f52d2a30cc3a30fa4acac3088" },
+    { "path": "docs/openspec/changes/simplify-session-state-mirrors/design.md", "sha256": "d8d030d0220782f2103579b15dde4fc0fa571c2722311e7d909baf104bba11bb" },
+    { "path": "docs/openspec/changes/simplify-session-state-mirrors/tasks.md", "sha256": "143348c60e8e6363cb57e5110ef36e7e975a03c40d2d4e0e78fbc1b850da75ef" },
+    { "path": "docs/openspec/changes/simplify-session-state-mirrors/specs/session-state-reporting/spec.md", "sha256": "92aa7dcb0c48c1ee89599accd4ce78b40a0d4e730797b0f94c300955efd325ee" }
+  ]
+}

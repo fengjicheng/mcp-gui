@@ -1,0 +1,550 @@
+================================================================================
+ SAP GUI MCP — 分层架构与 Hook 设计 v1.3
+================================================================================
+
++-----------------------------------------------------------------------------+
+|  图 1  三层总览                                                              |
++-----------------------------------------------------------------------------+
+
++-----------------------------------------------------------------------------+
+|  第 1 层   MCP 接口层                                                        |
+|                                                                             |
+|  入向: 工具调用，必须携带 session_id                                          |
+|  出向: 同步响应 + 事件外投（四条载体，见图 3）                                 |
+|                                                                             |
+|  说明: 当前为同步模式，调用方阻塞等待结果返回（通常 1-5 秒）                    |
+|        MCP Tasks 协议（异步模式）留待 Phase 2 扩展                            |
++--------------------------^-----------------------------|--------------------+
+                           | 事件外投                     | 派发请求
+                           |                             v
++--------------------------|-----------------------------------------------------+
+|  第 2 层   Session 状态管理（进程内模块）                                          |
+|                                                                                |
+|  说明: Session Manager 负责状态管理，登录编排由 MCP 工具层负责                        |
+|                                                                                |
+|  +--------------------------------------------------------------------------+ |
+|  | 【1. 会话注册表】唯一权威的 session 发现注册表                              | |
+|  |   三源汇聚，按到达时序注册（无优先级）:                                      | |
+|  |   ├─ auto_login    <即时   登录成功后立即注册                               | |
+|  |   ├─ app 事件      <2s     CreateSession / DestroySession                 | |
+|  |   └─ scanner       ~10s    拓扑轮询枚举（全量对账）                         | |
+|  |                                                                            | |
+|  |   轮询"查不到"不能单独作为会话不存在的证据（可能轮询失败）                      | |
+|  |   退休由 DestroySession 事件或拓扑完整扫描触发                               | |
+|  +--------------------------------------------------------------------------+ |
+|                                                                                |
+|  +--------------------------------------------------------------------------+ |
+|  | 【2. 路由表】session ⇄ worker 映射，运行期动态维护                          | |
+|  |   con[0]/ses[0] ═【必须且只能】═ Worker_1                                   | |
+|  |     {pid, bound_at, identity, capability, server_mode, heartbeat_status}  | |
+|  |                                                                            | |
+|  |   · PID 仅诊断（重启即变，会被 OS 复用），不作标识                            | |
+|  |   · identity   = (SystemSessionId, SessionNumber)      索引无关身份         | |
+|  |   · capability = (MajorVersion, MinorVersion, Patchlevel, LowSpeed)        | |
+|  |   · server_mode= 见图 5 服务器侧降级状态                                    | |
+|  |   · heartbeat_status = {last_ping, heartbeat_failed}   见图 8 心跳机制     | |
+|  +--------------------------------------------------------------------------+ |
+|                                                                                |
+|  +--------------------------------------------------------------------------+ |
+|  | 【3. 执行状态机】session 级，单飞模式                                       | |
+|  |                                                                            | |
+|  |   idle ──派发──> dispatched ──结果确认──> completed ──> idle                | |
+|  |                       │                                                    | |
+|  |                       ├──只读模式写失败──> completed（快速失败）             | |
+|  |                       └──已派发+失败/超时/崩溃──> dispatched_unknown        | |
+|  |                                    │                                       | |
+|  |                                    └──> 证据链定性（见图 4 执行证据）       | |
+|  |                                                                            | |
+|  |   单飞模式说明:                                                             | |
+|  |     · 同一 session 同时只能有 1 个在途请求（dispatched 状态）                | |
+|  |     · 后续请求立即返回 session_busy 错误（不排队、不重试）                   | |
+|  |     · 写操作超时后进入 dispatched_unknown，阻止新请求直到定性完成            | |
+|  |     · Busy 轮询自动清除 dispatched_unknown（证据链证明 idle）               | |
+|  |                                                                            | |
+|  |   Phase 2 扩展: 队列模式需要 515 EndRequest 事件触发出队                    | |
+|  +--------------------------------------------------------------------------+ |
+|                                                                                |
+|  +--------------------------------------------------------------------------+ |
+|  | 【4. 事件总线】Hook 点全部在这里，见图 2                                    | |
+|  +--------------------------------------------------------------------------+ |
++-----------------------------------|--------------------------------------------+
+                                    | named pipe（每 worker 一对: command/event）
+         +--------------------------+-------------------+------------------+
+         v                          v                   v                  v
+  +-------------+           +-------------+     +-------------+   +--------------+
+  | Worker_1    |           | Worker_2    |     | watcher     |   | bootstrap    |
+  | con[0]/ses[0]|          | con[0]/ses[1]|    | worker      |   | worker       |
+  |             |           |             |     |             |   |              |
+  | 第 3 层      |           | 唯一执行 COM |     | 只做事件 sink|   | 不绑定会话    |
+  | 单飞模式     |           | 的地方       |     | 不执行业务   |   | 只跑         |
+  | session 级   |           |             |     | 承载 App 级  |   | OpenConnection|
+  | 不排队       |           |             |     |   事件订阅   |   | 完成后不回收  |
+  | 不做决策     |           |             |     |             |   | 可被复用      |
+  +------+------+           +------+------+     +------+------+   +-------+------+
+         v                         v                   ^                  v
+  +-------------+           +-------------+            |          OpenConnection
+  | SAP 会话     |           | SAP 会话     |────事件推送─┘
+  | con0 / ses0 |           | con0 / ses1 |
+  +-------------+           +-------------+
+
+  分层原则: COM 只能在第 3 层调用。这条约束只规定"谁执行"，不规定"谁决定"。
+
+  设计前提验证状态:
+    P-1  con[N]/ses[M] 索引在会话生命周期内保持不变  ⚠ 待验证（关键）
+    P-2  worker 进程崩溃不影响 SAP 会话本身           ✅ 已验证
+    P-3  多 worker 对同一 SAP GUI 进程的 COM 调用能真并行  ⚠ 待验证（Phase 2 需要）
+
+
++-----------------------------------------------------------------------------+
+|  图 2  事件源与 Hook 点                                                       |
++-----------------------------------------------------------------------------+
+
+  事件源分两类。A 类是 SAP 主动推送的，B 类是本地探测的主力。
+
+  ┌─ A 类：SAP 侧推送（COM 事件 sink，watcher worker 承载）────────────────────┐
+  │                                                                          │
+  │  Application 级  绑在 ScriptingEngine 上（当前已实现）                     │
+  │    2002  CreateSession          会话新建                                  │
+  │    2003  DestroySession         会话销毁                                  │
+  │    2004  Error                  引擎级错误                                │
+  │    2005  IgnoreSession                                                   │
+  │                                                                          │
+  │  说明: Application 级事件由单个 watcher worker 统一接收，通过 pipe         │
+  │        notification 推送到 coordinator，延迟 <2s                          │
+  └──────────────────────────────────────────────────────────────────────────┘
+
+  ┌─ Session 级事件（Phase 2 扩展，当前未实现）──────────────────────────────┐
+  │    514   StartRequest           服务器通信开始（session 被锁前）           │
+  │    515   EndRequest             服务器通信结束（解锁后立即）                │
+  │    516   SessionError           会话级错误                                │
+  │    1283  SessionDestroy         会话级销毁                                │
+  │    1288  ProgressIndicator      带 percentage + Text                     │
+  │    1289  AbapScriptingEvent     ABAP 侧主动回调                           │
+  │                                                                          │
+  │  Phase 2 实现要求:                                                        │
+  │    · 每个 session worker 独立订阅其绑定的 GuiSession 对象                 │
+  │    · 需要 worker → coordinator 的反向事件推送通道（当前 pipe 只有 req/resp）│
+  │    · worker 重启时自动重新订阅                                            │
+  │    · 515 EndRequest 用于触发队列出队                                      │
+  │    · 1288 ProgressIndicator 用于 Task 进度报告                           │
+  └──────────────────────────────────────────────────────────────────────────┘
+
+  ┌─ B 类：本地探测（当前主力，非兜底）──────────────────────────────────────┐
+  │    Busy 轮询           当前唯一的 busy 状态更新机制                         │
+  │                        频率: 有 unsafe/busy 时 2s，全 idle 时 10s          │
+  │                        同时刷新拓扑、探测 busy、清理 unsafe                 │
+  │    worker 心跳         30s tick / 5s ping timeout，判传输层健康（见图 8）   │
+  │    拓扑扫描            ~10s，会话集合的周期性对账                           │
+  │    绑定 identity 断言  防止绑定失效（索引重排或 session 替换）               │
+  │    派发结果判定        写操作的结果定性（证据链，见图 4）                    │
+  │    服务器模式探测      DisabledByServer / ScriptingMode*（见图 5）          │
+  └──────────────────────────────────────────────────────────────────────────┘
+
+                    A 类 ──┐
+                           ├──> 事件总线（进程内，必达）──┬──> 内部订阅者
+                    B 类 ──┘                            │     · 注册表增删
+                                                        │     · 路由绑定/失效
+                                                        │     · 状态机流转
+                                                        │     · 审计日志
+                                                        │
+                                                        └──> 外投判定
+                                                                │
+                                                                v
+                                                         见图 3 外投载体
+
+
+  Hook 清单（当前实现）
+
+  事件                       触发源            内部动作                  外投 载体
+  -------------------------  ----------------  ------------------------  ---- -----
+  session.discovered         2002 / 登录 / 扫描 注册表新增，可触发绑定      是   C+D
+  session.destroyed          2003              优雅退休                   是   B+C+D
+  session.identity_mismatch  绑定断言          绑定失效，关 worker         是   A+B
+  session.busy_changed       Busy 轮询         更新注册表                  否   —
+  session.unsafe_set         派发超时 + 证据链 拒绝新请求                  是   A+B
+  session.unsafe_cleared     证据链自动恢复    恢复派发                    是   B+C
+  server.mode_changed        服务器模式探测    切换会话可用性（图 5）     是   B+C
+  worker.heartbeat_failed    心跳超时          拒绝新请求（不 kill）       是   B+C
+  worker.heartbeat_recovered 心跳恢复          自动恢复派发                是   C
+  worker.exited              进程监听          清路由映射，定性在途请求     是   A+B
+
+  Phase 2 扩展 Hook（需 Session 级事件 + 队列）:
+  session.request_started    514 StartRequest  标记忙碌，暂停派发         否   —
+  session.request_ended      515 EndRequest    出队下一任务，清忙碌标记   否   —
+  session.progress           1288 Progress     记录 pct+text             是   C+T
+  session.error              516 / 2004        记录到 ErrorList          是   B+C+T
+  queue.task_dropped         队列满/超时       通知调用方                 是   C+T
+
+
++-----------------------------------------------------------------------------+
+|  图 3  外投载体（事件通知路径）                                               |
++-----------------------------------------------------------------------------+
+
+  载体 A  【tool 响应】MCP response.content 的文本块       必达
+          · 工具调用的同步返回
+          · 错误信息、状态变更一定出现在这里
+
+  载体 B  【后续调用】下一次同步调用时附带               必达
+          · 在 response 的 meta 字段附带 session_events
+          · 用于异步事件的延迟通知
+
+  载体 C  【notification】pipe worker → coordinator      当前未实现
+          · watcher worker 的事件推送已实现
+          · session worker 的事件推送需要 Phase 2 架构
+
+  载体 D  【broadcast】全局事件流（预留）                  当前未实现
+          · 用于多客户端场景
+          · Phase 2 扩展
+
+  当前策略: 载体 A（同步响应）+ 载体 B（后续附带）
+  Phase 2: 增加载体 C（notification 推送）
+
+
++-----------------------------------------------------------------------------+
+|  图 4  执行证据与 dispatched_unknown 定性                                    |
++-----------------------------------------------------------------------------+
+
+  写操作失败/超时/worker 崩溃后，需要定性操作是否真正执行。
+
+  证据源（按可靠性排序）:
+
+    证据 1  Info.RoundTrips()           零成本，优先用
+            · 每次服务器往返递增
+            · 派发前记录 before，超时后读取 after
+            · 若 before == after → 强证据：未到达服务器
+
+    证据 2  屏幕指纹                    零成本
+            · Transaction / Program / ScreenNumber
+            · 同样的 before/after 比对逻辑
+
+    证据 3  PassportTransactionId       需后端配合查询（Phase 2）
+            · GUI Scripting API 无直接查询方法
+            · 需要 SAP BASIS 侧配合或读系统表
+
+    证据 4  Record / RecordFile         需提前开启录制
+            · ScriptingModeRecordingDisabled = true 时不可用
+            · 文件格式需解析
+            · 仅作辅助证据，不作主判定依据
+
+  证据记录协议:
+
+    1. coordinator 派发前调用 worker "snapshot_evidence" 操作
+       · worker 读取 RoundTrips + Transaction + Program + ScreenNumber
+       · 返回快照: {roundTrips, transaction, program, screenNumber}
+
+    2. coordinator 将快照存入 sessionRuntimeState.EvidenceBefore
+
+    3. coordinator 派发业务操作
+
+    4. 写操作超时后:
+       · coordinator 启动新 worker 绑定同一 session（或复用已有 worker）
+       · 新 worker 再次读取四项数据 → EvidenceAfter
+
+    5. coordinator 比对 Before/After:
+       · 四项全等 → completed（强证据：未到达服务器，可安全重试）
+       · 有差异   → dispatched_unknown（需人工裁决或 Busy 轮询确认）
+       · 读取失败 → dispatched_unknown（保守策略）
+
+    6. 定性完成后清理 EvidenceBefore（避免内存泄漏）
+
+  定性流程:
+
+    写操作失败/超时/worker 崩溃
+      ↓
+    server_mode == readonly ?
+      ├─ 是 → completed（只读模式下写操作必然失败，可安全重试）
+      └─ 否 → 读取证据 1+2
+            ├─ 均未变化 → completed（强证据: 未到达服务器）
+            ├─ 有变化   → dispatched_unknown
+            └─ 读取失败 → dispatched_unknown（保守）
+      ↓
+    dispatched_unknown 的恢复路径:
+      · Busy 轮询探测到 Busy() = false → 自动清除，恢复为 idle
+      · 持续 5 分钟仍 busy → 自动降级为 unknown（防止永久锁死）
+      · session_manage force_recover → 强制清除（需人工确认）
+
+  Elicitation 替代方案（当前未实现）:
+    · dispatched_unknown → input_required
+    · 通过 MCP Elicitation 协议请求人工裁决
+    · 用户确认"已执行"或"未执行"后恢复
+
+  Phase 2 扩展:
+    · 证据 3（Passport）需要 BASIS 侧配合
+    · Elicitation 集成
+
+
++-----------------------------------------------------------------------------+
+|  图 5  服务器侧降级状态                                                       |
++-----------------------------------------------------------------------------+
+
+  SAP 后端可以运行期动态禁用脚本化能力。
+
+  探测来源（三个 COM API）:
+    · GuiConnection.DisabledByServer()              后端全局禁用
+    · GuiSessionInfo.ScriptingModeReadOnly()        只读模式
+    · GuiSessionInfo.ScriptingModeRecordingDisabled() 禁用录制
+
+  探测时机:
+    · 绑定时一次（图 6 第 3 步）
+    · 每 5 分钟复查一次（降低轮询成本，原设计 10s 过高）
+    · 收到 2004 Error 事件后立即复查
+    · 变化时发 server.mode_changed，经载体 A+B 外投
+
+  说明: Session 级 516 SessionError 事件需要 Phase 2 Session 事件订阅
+
+  降级策略:
+
+    readonly = true
+      · 写操作立即返回 server_readonly 错误（不派发）
+      · 读操作正常执行
+      · 超时写操作的定性：直接 completed（未到达服务器）
+
+    recording_disabled = true
+      · 证据 4（RecordFile）不可用
+      · 不影响其他操作
+
+    disabled_by_server = true
+      · 整个 connection 不可用
+      · 所有操作返回 server_disabled 错误
+
+
++-----------------------------------------------------------------------------+
+|  图 6  登录流程（自动登录模式）                                               |
++-----------------------------------------------------------------------------+
+
+  前提: config.yaml 中配置了凭据，auto_login = true
+
+  1. MCP 工具层（handle/session_handlers.go）接收 open_sap_logon_pad 调用
+
+  2. 经 sessionManager.beginWorkerDispatch 派发到 bootstrap worker
+     · bootstrap worker 不绑定 canonical session
+     · 只执行 OpenConnection
+
+  3. bootstrap worker 执行 performRobustLogin:
+     · OpenConnection(connName) 或 OpenConnectionByConnectionString
+     · 等待登录会话出现（最多 10 秒）
+     · 填充 mandt / user / password / language
+     · SendVKey Enter 提交登录
+
+  4. bootstrap worker 返回稳定 session_id（如 "con[0]/ses[0]"）
+
+  5. coordinator 收到成功响应后:
+     · 立即 sessionManager.registerSession(sessionID, "auto_login", metadata)
+     · 异步 prewarmWorker(sessionID)：启动绑定该 session 的 canonical worker
+     · 异步 prewarmWatcher()：启动 watcher worker（若未启动）
+
+  6. bootstrap worker 完成登录后继续存活，可被后续登录复用
+     （不会被 kill）
+
+  手动登录模式（auto_login = false）:
+    · 不派发 session/login，无 OpenConnection
+    · 用户手动在 SAP Logon 中登录
+    · Session 由 Application 级事件（2002 CreateSession）或拓扑扫描发现
+
+  ⚠ 命名陷阱（SAP GUI Scripting API 设计问题）:
+    GuiConnection.CreateSession()  空操作 —— 返回 sessions.ElementAt(0)
+    GuiSession.CreateSession()     真正新建会话的入口
+
+
++-----------------------------------------------------------------------------+
+|  图 7  调试器 Session 检测                                                    |
++-----------------------------------------------------------------------------+
+
+  SAP ABAP 调试器会创建特殊的 session（通常是 ses[1]），需要特殊路由。
+
+  检测来源:
+    · Event sink 捕获 CreateSession(ses[1]) 事件
+    · 标记为 debugger_candidate
+
+  验证流程:
+    · 尝试绑定 ses[1] 并读取 Info.Transaction
+    · 若成功且 Transaction 为空或特殊值 → debugger_verified
+    · 若失败或不符合特征 → 降级为普通 session
+
+  路由规则:
+    · debugger_verified 的 session 不接受普通业务请求
+    · 专用工具 abap_debugger 可操作调试器 session
+    · 调试器 session 退出时不影响主 session
+
+  调试器激活时的超时处理:
+    · 调试器断点激活时，COM 调用会挂起
+    · 最多等待 comTaskTimeoutSeconds 秒（默认 20，可配置）
+    · 读操作超时：直接返回错误
+    · 写操作超时：进入 dispatched_unknown，等证据链定性
+
+  说明: 调试器场景中的写操作应该被工具设计层面禁止（调试器 session
+        不应该执行业务写操作）
+
+
++-----------------------------------------------------------------------------+
+|  图 8  心跳机制与健康监控                                                     |
++-----------------------------------------------------------------------------+
+
+  目的: 检测 worker 进程传输层健康（pipe 通道是否活着）
+
+  机制:
+    · 每 30 秒向所有 worker 发送 PING
+    · 5 秒内未收到 PONG → 标记 heartbeatFailed = true
+    · heartbeatFailed = true 时，新请求被拒绝（返回 worker_unavailable）
+    · 心跳恢复时自动清除 heartbeatFailed（自愈）
+
+  注意:
+    · 心跳失败不 kill worker（可能只是暂时卡住）
+    · 若 worker 真正退出，monitorWorkerExit 会清理映射
+    · 已知缺陷: worker 进程挂起但未退出时，monitorWorkerExit 不触发，
+      该 session 会持续不可用（需手动 kill 进程）
+
+  与 Busy 探测的区别:
+    · 心跳：检测 worker 进程传输层健康（pipe 通道）
+    · Busy：检测 SAP session 业务层状态（是否正在执行操作）
+
+
++-----------------------------------------------------------------------------+
+|  图 9  安全底线（三条红线）                                                   |
++-----------------------------------------------------------------------------+
+
+  一. 路由唯一性
+      · 同一时刻，一个 SAP 会话只能有一个 worker 绑定
+      · worker 绑定时做 identity 断言，防止索引重排导致的绑定失效
+      · 绑定失效时立即关闭 worker，清理路由映射
+
+  二. 事件必达
+      · Application 级事件（2002/2003）从 SAP 进程推送，<2s 延迟
+      · Busy 轮询（2s/10s）是当前主力状态更新机制
+      · Phase 2: Session 级事件（514/515/1288）推送
+
+  三. 写操作安全
+      · 写操作失败/超时后必须定性：completed 或 dispatched_unknown
+      · dispatched_unknown 阻止新请求，直到证据链确认或人工裁决
+      · 只读模式下写操作立即返回 server_readonly，不派发
+      · 单飞模式保证同一 session 无并发写冲突
+
+
++-----------------------------------------------------------------------------+
+|  图 10  工具表面分类（MCP 工具 36 个）                                        |
++-----------------------------------------------------------------------------+
+
+  分类原则:
+    · 控制面 / 快读: 永远同步，执行时间 <500ms
+    · 写操作: 同步，可能需要证据链定性
+    · 长耗时读操作: 同步，可能超时
+
+  当前所有工具均为同步模式。Phase 2 扩展可将长耗时操作改为异步（MCP Tasks）。
+
+  工具清单（部分）:
+    · open_sap_logon_pad      登录入口
+    · inspect_sap_gui         首选只读探查（view=screen 小快照）
+    · find_by_id              按 ID 查找元素
+    · check_gui_busy          检查 GUI 是否忙碌（绕过 unsafe 门控）
+    · text / checkbox / combo_box / radio_button  基础控件
+    · table_read / table_select / table_write / table_scroll  表格操作
+    · grid_view               ALV 网格（自动调度）
+    · tree                    树控件
+    · abap_debugger           调试器专用工具
+    · session_manage          会话管理（list / force_recover）
+    · worker_diagnostics      worker 健康诊断
+
+  完整清单见 tools_register.go
+
+
++-----------------------------------------------------------------------------+
+|  Phase 2 扩展路线图                                                          |
++-----------------------------------------------------------------------------+
+
+  Phase 1（当前已实现）:
+    ✅ 单飞模式（session 级，同时刻只有 1 个在途请求）
+    ✅ Application 级事件（2002/2003/2004）
+    ✅ Busy 轮询（2s/10s 自适应）
+    ✅ 同步响应（阻塞等待结果）
+    ✅ 调试器 session 检测
+    ✅ 心跳机制（30s/5s）
+    ✅ 证据链记录协议（需补充实现）
+    ⚠ 设计前提 P-1 验证（待验证）
+
+  Phase 2（扩展能力，需额外 6000-8000 行代码）:
+    ⏳ Session 级事件订阅（514/515/1288）
+    ⏳ 专属队列（每 session 独立队列，深度可配置）
+    ⏳ MCP Tasks 协议（异步响应 + task 状态机）
+    ⏳ 进度报告（1288 → Task.message）
+    ⏳ Elicitation 集成（人工裁决 dispatched_unknown）
+    ⏳ 证据 3（Passport）需 BASIS 侧配合
+
+  依赖关系:
+    队列 ← Session 级事件（515 触发出队）
+    Tasks ← 队列（working 状态的排队阶段）
+    进度报告 ← Session 级事件（1288）+ Tasks
+
+  前提验证:
+    ⚠ P-1（session 索引不变）：Phase 1 必须验证
+    ⚠ P-3（多 worker 真并行）：Phase 2 队列前验证
+
+  实施建议:
+    · Phase 1 先验证 P-1，补全证据链实现
+    · Phase 2 根据实际需求决定是否启动（大部分场景 Phase 1 已足够）
+
+
+================================================================================
+ 附录: 设计决策记录
+================================================================================
+
+  决策 1: 采用单飞模式而非队列
+    理由:
+      · 单飞模式更简单、更安全（无并发任务冲突）
+      · 队列需要 Session 级事件（515 出队），架构成本高
+      · 队列的吞吐优势依赖 P-3（多 worker 真并行），未验证
+      · 当前生产场景都是单飞模式，已验证可行
+
+  决策 2: 只使用 Application 级事件，不订阅 Session 级事件
+    理由:
+      · Session 级事件需要每个 worker 独立订阅 + 反向推送通道
+      · 架构复杂度高（多 sink + 生命周期管理）
+      · 当前 Busy 轮询（2s/10s）已能满足状态更新需求
+      · Session 级事件的主要价值（出队触发）在单飞模式下不存在
+
+  决策 3: 采用同步响应而非 MCP Tasks
+    理由:
+      · MCP Tasks 的价值在高延迟操作（30s+），但 SAP GUI 大部分操作秒级
+      · Tasks 的完整体验依赖队列 + Session 事件
+      · 同步模式已能满足所有当前场景（AI Agent 可以等待 5-10 秒）
+      · input_required 的人工裁决可通过 Elicitation 实现
+
+  决策 4: bootstrap worker 不回收
+    理由:
+      · 登录是低频操作，worker 复用价值高
+      · 不增加进程管理复杂度
+
+  决策 5: 降低服务器模式探测频率（10s → 5 分钟）
+    理由:
+      · 服务器开关在生产环境极少变化（可能几个月一次）
+      · 10s 轮询成本过高（10 个 session × 3 API × 6次/分钟 = 180次/分钟）
+
+
+================================================================================
+ 附录: 已知限制与技术债务
+================================================================================
+
+  1. 设计前提 P-1 未验证
+     · con[N]/ses[M] 索引稳定性是当前架构的核心假设
+     · 若不成立，必须改用 SystemSessionId 作为主键（大重构）
+     · 优先级: P0，必须立即验证
+
+  2. worker 挂起不退出时的死锁
+     · worker 进程挂起但未退出时，monitorWorkerExit 不触发
+     · 该 session 会持续不可用
+     · 需要手动 kill 进程或等待心跳超时
+     · 缓解方案: 降低 comTaskTimeoutSeconds（默认 20 秒）
+
+  3. 证据链记录协议未完整实现
+     · 协议已定义，但 snapshot_evidence 操作和比对逻辑未实现
+     · 当前 dispatched_unknown 只能通过 Busy 轮询或 force_recover 恢复
+     · 优先级: P1
+
+  4. Passport 证据不可用
+     · 证据 3 需要 SAP BASIS 侧配合或读系统表
+     · GUI Scripting API 无直接查询方法
+     · 降为 Phase 2 扩展
+
+  5. RecordFile 解析复杂
+     · 证据 4 需要解析录制文件格式
+     · 当前仅作概念设计，未实现解析器
+     · 降级为辅助证据

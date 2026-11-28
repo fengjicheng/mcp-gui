@@ -1,0 +1,58 @@
+# Binaries
+*.exe
+*.exe~
+
+*.dll
+*.so
+*.dylib
+sap-gui-mcp.exe
+# Test binaries
+*.test
+AI-st02分析-例子.md
+AI-st02分析-例子.mp4
+config.yaml
+# Coverage output
+*.out
+*.prof
+
+# Dependency directories
+vendor/
+.gocache/
+.gomodcache/
+node_modules/
+
+# IDE files
+.vscode/
+.claude/
+.idea/
+*.swp
+*.swo
+
+# Log files
+*.log
+logs/
+json/
+handle/test.log
+
+# Backup files
+*.backup
+*.backup2
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+tmp/
+temp/
+.cache/
+.codegraph/
+.agents/
+.codex/
+.claude/
+.comet/
+
+/.worktrees/
+sap-gui-mcp.exe
+explore*/
+1.txt

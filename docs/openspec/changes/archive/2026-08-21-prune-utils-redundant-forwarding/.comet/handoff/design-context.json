@@ -1,0 +1,13 @@
+{
+  "change": "prune-utils-redundant-forwarding",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "9b9cc6eae02e89f4b6e1969c15fb0e0ac0d7bf1806945bf87f3f54f063a83236",
+  "files": [
+    { "path": "docs/openspec/changes/prune-utils-redundant-forwarding/proposal.md", "sha256": "e9a9f64b5542c5e443c51f9d25cbb13deec87f24e1097a071fa2a70e2cd6c393" },
+    { "path": "docs/openspec/changes/prune-utils-redundant-forwarding/design.md", "sha256": "47fcafefc3546e57662ababb5cac7f73eaa777eb14b9469479bf95f55ce86b01" },
+    { "path": "docs/openspec/changes/prune-utils-redundant-forwarding/tasks.md", "sha256": "f7fbf5e2abbd663ff4b04255f28a34a41186038b16334178a651e4f5586bb90e" }
+  ]
+}

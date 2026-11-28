@@ -1,0 +1,8 @@
+{
+  "openspec_proposal": "docs/openspec/changes/simplify-session-manager/proposal.md",
+  "openspec_design": "docs/openspec/changes/simplify-session-manager/design.md",
+  "openspec_tasks": "docs/openspec/changes/simplify-session-manager/tasks.md",
+  "handoff_context": "docs/openspec/changes/archive/2026-08-15-simplify-session-manager/.comet/handoff/design-context.json",
+  "handoff_markdown": "docs/openspec/changes/archive/2026-08-15-simplify-session-manager/.comet/handoff/design-context.md",
+  "archive_directory": "docs/openspec/changes/archive/2026-08-15-simplify-session-manager"
+}

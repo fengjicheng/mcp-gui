@@ -1,0 +1,288 @@
+package utils // import "sap-gui-mcp/utils"
+
+
+CONSTANTS
+
+const (
+	SessionProbePhaseResolveSession = "resolve_session"
+	SessionProbePhaseReadBusy       = "read_busy"
+	SessionProbePhaseReadIdentity   = "read_identity"
+)
+const (
+	ErrComObjNil          = "COM object is nil"
+	ErrScriptingEngineNil = "ScriptingEngine is nil"
+)
+    COM 管理器使用的固定错误文本。
+
+
+FUNCTIONS
+
+func ApplyComTuning(t ComTuning)
+    ApplyComTuning 注入运行时策略参数。
+
+    由宿主进程在启动期调用（与 sapgui.Init 相邻）。utils 不 import config， 因此配置值必须由调用方转换为
+    time.Duration 后传入——这保持了 utils 的叶子包属性， 也是 utils 能被 sapgui 与 handle
+    双向消费而不产生循环依赖的前提。
+
+    非正值字段被忽略，对应参数继续使用默认值。
+
+func COMTaskTimeout() time.Duration
+    COMTaskTimeout returns the configured timeout for a single STA COM task.
+    调用方只需要超时时长时使用本函数，无需取得 ComManager 单例。
+
+func CallMethodString(target interface{}, name string, params ...interface{}) (string, error)
+    CallMethodString 使用全局 COM 管理器调用方法并返回字符串。
+
+func CallMethodStringSlice(target interface{}, name string, params ...interface{}) ([]string, error)
+    CallMethodStringSlice 使用全局 COM 管理器调用方法并返回字符串切片。
+
+func CallMethodValue(target interface{}, name string, params ...interface{}) (interface{}, error)
+    CallMethodValue 使用全局 COM 管理器调用方法并返回原始 interface{} 值。
+
+func CallVoidMethod(target interface{}, name string, params ...interface{}) error
+    CallVoidMethod 使用全局 COM 管理器调用不返回值的方法。
+
+func GetBoolProperty(target interface{}, propertyName string) (bool, error)
+    GetBoolProperty 使用全局 COM 管理器读取 bool 属性。
+
+func GetInt32Property(target interface{}, propertyName string) (int32, error)
+    GetInt32Property 使用全局 COM 管理器读取 int32 属性。
+
+func GetPropertyValue(target interface{}, name string, params ...interface{}) (interface{}, error)
+    GetPropertyValue 使用全局 COM 管理器读取属性并返回原始 interface{} 值。
+
+func GetSapGuiExe() (string, error)
+    GetSapGuiExe 返回 saplogon.exe 的安装路径。
+
+func GetStringProperty(target interface{}, propertyName string) (string, error)
+    GetStringProperty 使用全局 COM 管理器读取字符串属性。
+
+func IsSAPConnectionStringValid(connStr string) bool
+    IsSAPConnectionStringValid validates the connection-string BNF documented by
+    SAP GUI 8.00.
+
+func IsSapGuiRunning() bool
+    IsSapGuiRunning 判断 saplogon.exe 是否正在运行。 进程快照句柄会在函数内关闭；枚举失败时按"未运行"处理并记录 debug
+    日志。
+
+func PutVoidProperty(target interface{}, name string, params ...interface{}) error
+    PutVoidProperty 使用全局 COM 管理器设置属性。
+
+func SessionIDFromEventArgs(args []interface{}) string
+    SessionIDFromEventArgs synchronously reads Id from the borrowed dispatch
+    supplied to an SAP GUI application event callback.
+
+    该函数在事件 callback 栈内同步执行，满足 no-reenter 约束：
+      - dispatch 由 COM callback 所有，本函数不 Release；
+      - rawPropertyString 只 Clear 自己创建的 VARIANT；
+      - 不调度 STA task、不做二次组件查找、不遍历父链、不写属性。
+
+    读取失败返回空串，由调用方按既有语义忽略无法识别的 session。
+
+func ToBool(value interface{}) (bool, error)
+    ToBool 将 COM 常见布尔/整数表示转换为 bool。
+
+func ToInt32(value interface{}) (int32, error)
+    ToInt32 将 COM 常见整数表示转换为 int32。
+
+func VariantAs[T any](value interface{}) (T, bool)
+    VariantAs 尝试将 interface{} 值转换为类型 T。 这是类型断言 + ok-check 模式的便捷包装。
+    返回转换后的值和表示转换是否成功的布尔值。
+
+    示例：
+
+        val, ok := VariantAs[int32](result)
+        if !ok {
+            // 处理转换失败
+        }
+
+func VariantValueToString(value interface{}) string
+    VariantValueToString 将已提取的 interface{} 值转换为字符串。
+
+    注意：此函数与 VariantToString 不同，后者直接处理 VARIANT。 当你已经从 VARIANT 中提取出 interface{}
+    值时使用此函数。
+
+    nil 值返回空字符串，已是字符串则直接返回，否则使用 fmt.Sprint 转换。
+
+
+TYPES
+
+type ComExecutionContext struct {
+	context.Context
+	TaskPolicy ComTaskPolicy
+
+	// Has unexported fields.
+}
+    ComExecutionContext carries the immutable execution policy for a COM target.
+
+func NewComExecutionContext(ctx context.Context, policy ComTaskPolicy) *ComExecutionContext
+    NewComExecutionContext creates an execution context for a root COM locator.
+    构造时快照进程级超时；此后 SetTaskTimeout 不再影响已构造的 context。 该快照与重构前"派发时读全局"的唯一差异是
+    SetTaskTimeout 的生效范围，而它的 唯一调用点是 sapgui.Init()，只在进程启动期执行一次——实际调用序列下行为等价。
+
+func NewScopedComExecutionContext(ctx context.Context, policy ComTaskPolicy, scopeID, sessionID string) *ComExecutionContext
+    NewScopedComExecutionContext creates a COM execution context whose live
+    proxies are reusable only within one worker request.
+
+func (e *ComExecutionContext) Close() error
+    Close releases every live proxy retained by this worker request.
+
+type ComLocator struct {
+	// Has unexported fields.
+}
+    ComLocator 是稳定的 SAP GUI COM 定位器。 它只保存组件 Id、父定位器和访问路径元数据；live IDispatch
+    仅能在所属请求中复用。
+
+func CallLocatorMethod(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+    CallLocatorMethod 使用全局 COM 管理器调用返回对象的方法并返回定位器。
+
+func GetLocatorProperty(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+    GetLocatorProperty 使用全局 COM 管理器读取返回对象的属性并返回定位器。
+
+func NewComLocatorByID(id string) *ComLocator
+    NewComLocatorByID 基于 SAP GUI 组件 Id 创建定位器。 空白 Id 返回 nil，调用方不能把返回值当作已解析的 COM
+    proxy 使用。
+
+func NewComLocatorByIDWithContext(id string, execution *ComExecutionContext) *ComLocator
+    NewComLocatorByIDWithContext creates a root locator with an explicit COM
+    execution policy. A blank Id returns nil.
+
+func NewComLocatorMethodWithAddReplay(parent *ComLocator, method string, replayAdd *[]interface{}, args ...interface{}) *ComLocator
+    NewComLocatorMethodWithAddReplay 创建方法定位器，并记录需要重放的 Add 参数。 用于 SAP 集合对象需要通过
+    Add 逐项还原临时内容的场景。
+
+func NewComLocatorProperty(parent *ComLocator, property string) *ComLocator
+    NewComLocatorProperty 创建通过父对象属性访问子对象的定位器。 只记录属性名，不立即访问 COM。
+
+func (r *ComLocator) ExecutionContext() *ComExecutionContext
+    ExecutionContext returns the execution context inherited from the root
+    locator. Derived locators keep only their parent link.
+
+type ComManager struct {
+	// Has unexported fields.
+}
+    ComManager 是 utils COM 层的门面。 它自身不持有 COM 状态，只把导出方法集转发给四个协作者：
+    staExecutor（线程与派发）、busyBinding（Busy 门控）、callPipeline（调用管道）， 以及作为 STA 能力令牌的
+    comSTAState（由执行器单一所有）。
+
+func GetComManager() *ComManager
+    GetComManager 返回进程级 COM 管理器单例。
+
+func (m *ComManager) CallLocatorMethod(target interface{}, name string, params ...interface{}) (*ComLocator, error)
+    CallLocatorMethod 调用返回 COM 对象的方法，并把结果转换为 ComLocator。
+
+func (m *ComManager) CallMethodValue(target interface{}, name string, params ...interface{}) (interface{}, error)
+    CallMethodValue 调用 COM 方法并返回原始 interface{} 值。
+
+func (m *ComManager) CallVoidMethod(target interface{}, name string, params ...interface{}) error
+    CallVoidMethod 调用不返回值的 COM 方法。
+
+func (m *ComManager) ClearSTAEventSink() error
+    ClearSTAEventSink 在当前 registration 所属 STA 内断开事件 sink。 Unadvise 失败时完整保留
+    registration，继续保持消息泵和 sink Go 根。
+
+func (m *ComManager) GetPropertyValue(target interface{}, name string, params ...interface{}) (interface{}, error)
+    GetPropertyValue 读取 COM 属性并返回原始 interface{} 值。
+
+func (m *ComManager) PutVoidProperty(target interface{}, name string, params ...interface{}) error
+    PutVoidProperty 设置 COM 属性，不返回值。
+
+func (m *ComManager) ReplaceSTAEventSink(
+	advise func(*ole.IDispatch) (interface{}, *ole.IConnectionPoint, uint32, error),
+) (uint32, error)
+    ReplaceSTAEventSink 在同一个 STA state 内事务式替换事件订阅。 旧订阅成功断开后才创建新订阅；任何阻塞 COM
+    调用后都不重新读取 m.sta。
+
+func (m *ComManager) SetTaskTimeout(timeout time.Duration)
+    SetTaskTimeout 设置后续 COM 任务的超时时间。 小于等于 0 的值不会立即报错，但读取时会回退到默认值。
+
+func (m *ComManager) Start() error
+    Start 启动并初始化 STA worker。
+
+func (m *ComManager) TaskTimeout() time.Duration
+    TaskTimeout 返回当前 COM 任务超时时间。 未显式设置时返回默认值。
+
+type ComTaskPolicy uint8
+    ComTaskPolicy controls how a caller waits for an STA COM task.
+
+const (
+	// ComTaskPolicyBounded limits the task with ComManager.TaskTimeout.
+	ComTaskPolicyBounded ComTaskPolicy = iota
+	// ComTaskPolicyWaitForCompletion waits for the STA result without inheriting
+	// cancellation or deadlines from the foreground request.
+	ComTaskPolicyWaitForCompletion
+)
+type ComTuning struct {
+	// BusyGuardReadTTL 是只读操作复用上次 Busy 探测结果的有效期。
+	BusyGuardReadTTL time.Duration
+	// BusyGuardUncertainTTL 是写操作后强制重新探测 Busy 的持续时间。
+	BusyGuardUncertainTTL time.Duration
+}
+    ComTuning 聚合 utils 层可由宿主进程注入的运行时策略参数。
+
+    只收录真正的策略参数——取值权衡有运维意义的那些。防御性上限
+    （staPumpInterval、maxSessionParentWalkDepth、maxBSTRLength 等）不在此列：
+    需要调整它们意味着遇到了缺陷，而不是配置不当。
+
+    零值字段表示"未设置"，读取时回退到包级默认值。
+
+type IdleSessionIdentity struct {
+	SessionBusyProbe
+	WindowID     string
+	Program      string
+	Transaction  string
+	ScreenNumber int
+}
+    IdleSessionIdentity contains identity fields that are safe to read only
+    after the target session has returned Busy=false.
+
+func ReadIdleSessionIdentityByID(execution *ComExecutionContext, sessionID string) (IdleSessionIdentity, error)
+    ReadIdleSessionIdentityByID resolves the target session once, reads Busy
+    first, and reads identity fields only when Busy=false.
+
+type SapUILandscapeService struct {
+	Name        string `xml:"name,attr"`
+	Description string `xml:"description,attr"`
+	SystemID    string `xml:"systemid,attr"`
+	Server      string `xml:"server,attr"`
+	Type        string `xml:"type,attr"`
+	Uuid        string `xml:"uuid,attr"`
+	Msid        string `xml:"msid,attr"`
+}
+    SapUILandscapeService 表示 SAP UI Landscape XML 中的一条 Service 连接配置。
+
+func GetSapUILandscapeSystems() ([]SapUILandscapeService, error)
+    GetSapUILandscapeSystems 读取 SAPUILandscape.xml 中的 GUI 连接条目。 Landscape
+    文件不存在时返回空切片，不把它视为错误。
+
+type SessionBusyProbe struct {
+	SessionID string
+	Busy      bool
+	BusyKnown bool
+	Phase     string
+}
+    SessionBusyProbe is the pure-data result of a single session Busy probe.
+
+func ProbeSessionBusyByID(execution *ComExecutionContext, sessionID string) (SessionBusyProbe, error)
+    ProbeSessionBusyByID resolves the target session once and reads only Busy in
+    the same STA task. It deliberately bypasses the generic component resolver
+    and Busy guard so no other session property is touched before Busy.
+
+func (p *SessionBusyProbe) GetSessionID() string
+    GetSessionID returns the SessionID for probe error wrapping.
+
+func (p *SessionBusyProbe) SetPhase(phase string)
+    SetPhase updates the Phase field for probe error wrapping.
+
+type SessionProbePhaseError struct {
+	SessionID string
+	Phase     string
+	Err       error
+}
+    SessionProbePhaseError identifies the COM phase that failed without losing
+    the underlying error.
+
+func (e *SessionProbePhaseError) Error() string
+
+func (e *SessionProbePhaseError) Unwrap() error
+

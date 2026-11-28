@@ -1,0 +1,9 @@
+{
+  "openspec_proposal": "docs/openspec/changes/simplify-session-state-mirrors/proposal.md",
+  "openspec_design": "docs/openspec/changes/simplify-session-state-mirrors/design.md",
+  "openspec_tasks": "docs/openspec/changes/simplify-session-state-mirrors/tasks.md",
+  "openspec_delta_spec": "docs/openspec/changes/simplify-session-state-mirrors/specs/session-state-reporting/spec.md",
+  "handoff_context": "docs/openspec/changes/archive/2026-08-08-simplify-session-state-mirrors/.comet/handoff/design-context.json",
+  "handoff_markdown": "docs/openspec/changes/archive/2026-08-08-simplify-session-state-mirrors/.comet/handoff/design-context.md",
+  "archive_directory": "docs/openspec/changes/archive/2026-08-08-simplify-session-state-mirrors"
+}

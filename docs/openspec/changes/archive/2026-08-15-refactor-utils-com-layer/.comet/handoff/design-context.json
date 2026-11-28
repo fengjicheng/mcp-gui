@@ -1,0 +1,13 @@
+{
+  "change": "refactor-utils-com-layer",
+  "phase": "design",
+  "mode": "compact",
+  "canonical_spec": "openspec",
+  "generated_by": "comet-handoff.sh",
+  "context_hash": "8b972882909f37f7c888846118dc7514f78175fa273d6968201f8e6d714f9aa0",
+  "files": [
+    { "path": "docs/openspec/changes/refactor-utils-com-layer/proposal.md", "sha256": "f92cfde57c7c79967898a4b9851c743229b96eb6db2426844dcff290637aaa6c" },
+    { "path": "docs/openspec/changes/refactor-utils-com-layer/design.md", "sha256": "e88638f3bdd6b595919dd039b8932930d4097c9529a968381bca37ef21f49bcd" },
+    { "path": "docs/openspec/changes/refactor-utils-com-layer/tasks.md", "sha256": "34ac672ec76f453abdb67b6d0ceb90a15a297f0385d03bd2d69d7a41d0a37312" }
+  ]
+}

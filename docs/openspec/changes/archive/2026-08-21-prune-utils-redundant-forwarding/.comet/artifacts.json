@@ -1,0 +1,8 @@
+{
+  "openspec_proposal": "docs/openspec/changes/prune-utils-redundant-forwarding/proposal.md",
+  "openspec_design": "docs/openspec/changes/prune-utils-redundant-forwarding/design.md",
+  "openspec_tasks": "docs/openspec/changes/prune-utils-redundant-forwarding/tasks.md",
+  "handoff_context": "docs/openspec/changes/archive/2026-08-21-prune-utils-redundant-forwarding/.comet/handoff/design-context.json",
+  "handoff_markdown": "docs/openspec/changes/archive/2026-08-21-prune-utils-redundant-forwarding/.comet/handoff/design-context.md",
+  "archive_directory": "docs/openspec/changes/archive/2026-08-21-prune-utils-redundant-forwarding"
+}

@@ -1,0 +1,8 @@
+{
+  "openspec_proposal": "docs/openspec/changes/enforce-handle-sapgui-boundary/proposal.md",
+  "openspec_design": "docs/openspec/changes/enforce-handle-sapgui-boundary/design.md",
+  "openspec_tasks": "docs/openspec/changes/enforce-handle-sapgui-boundary/tasks.md",
+  "handoff_context": "docs/openspec/changes/archive/2026-08-12-enforce-handle-sapgui-boundary/.comet/handoff/design-context.json",
+  "handoff_markdown": "docs/openspec/changes/archive/2026-08-12-enforce-handle-sapgui-boundary/.comet/handoff/design-context.md",
+  "archive_directory": "docs/openspec/changes/archive/2026-08-12-enforce-handle-sapgui-boundary"
+}

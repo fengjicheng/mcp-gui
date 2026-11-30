@@ -14,6 +14,8 @@
 
 ## 安装
 
+需要 Go 1.27.0 或更高版本。
+
 ```bash
 # 使用当前模块
 go get sap-gui-mcp/sapgui
@@ -390,7 +392,7 @@ go run main.go
 
 ### 可用工具
 
-MCP 服务器提供 32 个工具：
+MCP 服务器提供 33 个工具：
 
 | # | 工具名称 | 描述 |
 |---|---------|------|
@@ -426,6 +428,13 @@ MCP 服务器提供 32 个工具：
 | 30 | `abap_editor` | ABAP 编辑器 |
 | 31 | `session_manage` | 会话管理 |
 | 32 | `abap_debugger` | ABAP 调试器 |
+| 33 | `worker_diagnostics` | Pipe worker 健康诊断 |
+
+### `session_id` 调用约定
+
+27 个会话操作工具要求显式 canonical `session_id`。`check_gui_busy` 仅在 `scope=session` 时要求；`session_manage action=create` 要求而 `action=list` 无需；`open_sap_logon_pad`、`login_to_sap`、`get_system_search`、`worker_diagnostics` 不声明该参数。canonical 格式为 `con[0]/ses[1]` 或 `0:1`；原始 `GuiSession.Id` 和 `Info.SystemSessionId` 仅用于诊断。
+
+`open_sap_logon_pad` 默认复用已有同系统会话；`force=true` 才强制新建连接。`open_sap_logon_pad auto_login=false` 后由用户在 SAP Logon 手动登录时，session 由 `event_watcher` 或 `com_enumeration` 发现，不能标为 `auto_login`；`auto_login` 仅表示使用配置凭据完成登录后立即注册。
 
 ### `session_manage` 调用约定
 
@@ -453,23 +462,20 @@ MCP 服务器提供 32 个工具：
 - `get_breakpoints`：必须提供显式断点 row control `element_id`
 - `set_breakpoint`、`delete_breakpoint`：必须提供显式 `GuiAbapEditor` `element_id` 和 1-based `line`
 
-控制动作在必要的窗口和控件定位后立即派发，不执行动作前后的完整上下文快照。控制成功响应只包含 session、控制动作、worker 接收状态、SAP 动作派发状态、派发方式和轻量执行状态：
+控制动作在必要的窗口和控件定位后立即派发，不执行动作前后的完整上下文快照。控制成功响应只包含 `success`、`session_id`、`control_action`、`execution_state` 和可选 `observation_error`；`worker_accepted`、`sap_action_dispatched`、`dispatch_method` 不会穿过 coordinator 的紧凑响应层：
 
 ```json
 {
   "success": true,
   "session_id": "con[0]/ses[1]",
   "control_action": "step_over",
-  "worker_accepted": true,
-  "sap_action_dispatched": true,
-  "dispatch_method": "button",
   "execution_state": "debugger_ready"
 }
 ```
 
-`worker_accepted=true` 只表示 worker 已接收请求；只有 `sap_action_dispatched=true` 才表示 SAP 写操作已经开始。前台超时发生在派发前时返回 `worker_timeout`，发生在派发后且结果未知时才返回 `dispatched_unknown`。
+前台超时发生在派发前时返回 `worker_timeout`，发生在派发后且结果未知时才返回 `dispatched_unknown`；这些诊断字段不能作为控制成功响应中的固定字段。
 
-需要完整上下文时显式调用 `info`、`get_variables`、`get_call_stack` 等读取动作。紧凑读取响应以 `success`、`session_id` 和实际可观察的 `location`、`system`、`stack` 为核心；按动作增加 `variables`、`variable`、`breakpoints`、`breakpoint`、`selected_frame`、`context_complete` 和 `context_freshness`。`location` 包含当前 `line/code` 以及有界 `before/after`；`system` 包含 `sy_subrc`、`sy_tabix`。系统字段无法安全读取时返回 `observed=false` 与原因，不生成猜测值。
+需要完整上下文时显式调用 `info`、`get_variables`、`get_call_stack` 等读取动作。紧凑读取响应以 `success`、`session_id` 和实际可观察的 `location`、`system`、`stack` 为核心；`info` 可增加 `source_editor_id`、`variables`、`context_complete`、`context_incomplete_reason`，分页读取动作返回 `pagination`，单值/单断点动作返回 `variable` 或 `breakpoint`。`location` 包含当前 `line/code` 以及有界 `before/after`；`system` 包含 `sy_subrc`、`sy_tabix`。系统字段无法安全读取时返回 `observed=false` 与原因，不生成猜测值。
 
 ```json
 {
@@ -484,12 +490,11 @@ MCP 服务器提供 32 个工具：
   },
   "system": {"sy_subrc": "0", "sy_tabix": "1"},
   "stack": [{"index": 0, "program": "ZDEMO", "line": 159}],
-  "context_complete": true,
-  "context_freshness": "current"
+  "context_complete": true
 }
 ```
 
-失败响应返回稳定的 `error_code`、`wait_state`、`message`、`next_action`。常见状态包括 `unsupported_layout`、`debugger_not_verified`、`session_busy_verification_pending`、`blocked_by_session_manager`、`worker_timeout` 和 `dispatched_unknown`。
+失败响应返回稳定的 `error_code`、`wait_state`、`message`。常见状态包括 `unsupported_layout`、`debugger_not_verified`、`session_busy_verification_pending`、`blocked_by_session_manager`、`worker_timeout` 和 `dispatched_unknown`。
 
 ## 注意事项
 

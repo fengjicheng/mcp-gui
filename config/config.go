@@ -35,8 +35,6 @@ const (
 	defaultLogMaxSize                  = 100
 	defaultLogMaxAge                   = 7
 	defaultLogBackups                  = 3
-	defaultSmartDispatchEnabled        = true
-	defaultSmartDispatchQuickTimeout   = 3
 )
 
 var (
@@ -120,7 +118,7 @@ func loadConfigPath(configPath string) (*Config, error) {
 	if err := resolveConfiguredPasswords(&cfg); err != nil {
 		return nil, fmt.Errorf("failed to resolve configured credentials for %s: %w", configPath, err)
 	}
-	cfg.auditLogEnabledSet = yamlMappingHasKey(data, "auditLogEnabled")
+	recordExplicitConfigKeys(&cfg, data)
 
 	configBaseDir := filepath.Dir(configPath)
 	if absConfigPath, err := filepath.Abs(configPath); err == nil {
@@ -297,10 +295,10 @@ func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
 	if cfg.LogMaxSize <= 0 {
 		cfg.LogMaxSize = defaultLogMaxSize
 	}
-	if cfg.LogMaxBackups <= 0 {
+	if !cfg.logMaxBackupsSet {
 		cfg.LogMaxBackups = defaultLogBackups
 	}
-	if cfg.LogMaxAge <= 0 {
+	if !cfg.logMaxAgeSet {
 		cfg.LogMaxAge = defaultLogMaxAge
 	}
 	if cfg.LogFile == "" {
@@ -343,13 +341,6 @@ func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
 		cfg.AuditLogLevel = cfg.LogLevel
 	}
 
-	// Smart dispatch defaults - enable by default
-	if cfg.SmartDispatch.QuickTimeoutSeconds <= 0 {
-		cfg.SmartDispatch.QuickTimeoutSeconds = defaultSmartDispatchQuickTimeout
-	}
-	// Default enabled for backward compatibility
-	cfg.SmartDispatch.Enabled = true
-
 	var err error
 	cfg.LogFile, err = normalizeLogPath(cfg.LogFile, baseDir)
 	if err != nil {
@@ -373,6 +364,12 @@ func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
 	}
 
 	return nil
+}
+
+func recordExplicitConfigKeys(cfg *Config, data []byte) {
+	cfg.auditLogEnabledSet = yamlMappingHasKey(data, "auditLogEnabled")
+	cfg.logMaxBackupsSet = yamlMappingHasKey(data, "logMaxBackups")
+	cfg.logMaxAgeSet = yamlMappingHasKey(data, "logMaxAge")
 }
 
 func yamlMappingHasKey(data []byte, key string) bool {

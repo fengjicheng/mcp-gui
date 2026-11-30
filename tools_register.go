@@ -10,7 +10,7 @@ import (
 )
 
 // registerTools registers every MCP tool provided by this server.
-// Consolidated from 101 tools to 32 unified tools for reduced token overhead.
+// Consolidated from 101 tools to 33 unified tools for reduced token overhead.
 func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	// ==================== 1. open_sap_logon_pad ====================
 	s.AddTool(mcp.NewTool("open_sap_logon_pad",
@@ -353,5 +353,5 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Return diagnostic information about all managed pipe workers, including health status, heartbeat timing, and process info. Use this to diagnose worker health issues, identify unresponsive workers, or monitor worker lifecycle. Health status: healthy (recent heartbeat), degraded (heartbeat delayed), failed (heartbeat timeout), closed (worker terminated).")),
 		handleServer.HandleWorkerDiagnostics)
 
-	slog.Info("Registered all MCP tools", "count", 36)
+	slog.Info("Registered all MCP tools", "count", 33)
 }

@@ -160,10 +160,15 @@
 ```yaml
 logFile: "logs/sap-gui-mcp.log"
 logLevel: "info"
+serverMode: "readonly"
+exportRootDir: "exports"
 auditLogEnabled: true
+auditContentEnabled: false
 auditLogFile: "logs/mcp-audit.log"
 auditLogLevel: "info"
 auditResultDir: "logs/audit-results"
+auditResultMaxFiles: 100
+auditResultMaxAgeDays: 7
 logMaxSize: 100
 logMaxBackups: 3
 logMaxAge: 7
@@ -177,7 +182,7 @@ sapSystem:
     connName: "S4X"
     mandt: "100"
     user: "your_user"
-    password: "your_password"
+    passwordEnv: "SAP_S4X_PASSWORD"
     language: "EN"
 ```
 
@@ -187,7 +192,11 @@ sapSystem:
 - `logLevel` 与 `auditLogLevel` 支持 `debug`、`info`、`warn`、`error`；未识别级别按 `info` 处理
 - `auditLogFile` 是 MCP 审计日志
 - `auditLogEnabled` 默认开启；显式设置为 `false` 时关闭审计日志
-- `auditResultDir` 用于保存超过审计日志内联阈值的大型 MCP 返回 JSON
+- `serverMode` 默认 `readonly`，拒绝写工具和直接 worker 写请求；只有在明确授权的写工作流中才设置为 `full`
+- `exportRootDir` 限制导出根目录；拒绝路径穿越、覆盖旧文件和未生成新文件的假成功
+- `passwordEnv` 从服务端环境变量读取密码；密码不进入 MCP prompt、tool 参数、聊天或 YAML 明文
+- `auditContentEnabled` 默认 `false`，审计只记录结果元数据；显式开启后才把完整结果写入 `auditResultDir`
+- `auditResultDir` 仅保存显式开启的内容审计结果，并按 `auditResultMaxFiles`/`auditResultMaxAgeDays` 清理
 - `logMaxBackups` 与 `logMaxAge` 省略时分别默认 `3` 和 `7`；显式 `0` 会保留，分别表示保留全部备份、不按天数删除旧日志
 - 没有可配置的响应文本格式开关；标准 JSON 成功响应同时提供 JSON 文本和 `structuredContent`
 - `sapGuiPath` 和 `sapShcutPath` 为必填
@@ -205,7 +214,7 @@ sapSystem:
 
 `inspect_sap_gui views=["tree"]` 返回 `data.tree.dom`，不再使用 `schema_version` 字段；默认 `view=screen` 不返回完整 DOM。
 
-也可通过环境变量 `SAP_CONFIG_PATH` 指定配置文件路径。
+也可通过环境变量 `SAP_CONFIG_PATH` 指定配置文件路径。该路径是唯一配置源；文件缺失、损坏或校验失败时服务启动失败，不会回退到其他配置。
 
 ## 构建
 

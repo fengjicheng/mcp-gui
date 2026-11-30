@@ -500,8 +500,11 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 	}
 	time.Sleep(500 * time.Millisecond)
 
-	if err := pressButtonViaSapgui(session, "wnd[1]/tbar[0]/btn[0]"); err != nil {
-		return gridViewExportFailure("confirm_export_format", "export_format_confirm_failed", menuItems, fmt.Errorf("confirm export format dialog: %w", err))
+	if present, title := popupPresent(session); present {
+		if err := waitForUserDismissedModal(session, 30*time.Second); err != nil {
+			return gridViewExportFailure("confirm_export_format", "export_format_user_action_required", menuItems,
+				fmt.Errorf("user_action_required: export format modal %q must be handled by the user: %w", title, err))
+		}
 	}
 	time.Sleep(500 * time.Millisecond)
 

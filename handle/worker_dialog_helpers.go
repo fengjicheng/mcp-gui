@@ -115,7 +115,7 @@ func WaitAndDismissSecurityDialog(session *sapgui.GuiSession, maxWaitMs int) Sec
 		finalTitle, _ := modalWindow.Title()
 		windowComponent.Release()
 		result.Found = true
-		result.Error = fmt.Errorf("security dialog detected but not automatically dismissed within %dms; manual intervention may be required", maxWaitMs)
+		result.Error = fmt.Errorf("user_action_required: SAP GUI modal %q (%s) is still present after %dms", finalTitle, finalType, maxWaitMs)
 		slog.Warn("WaitAndDismissSecurityDialog timeout with dialog still present",
 			"final_title", finalTitle,
 			"final_type", finalType,
@@ -130,4 +130,19 @@ func WaitAndDismissSecurityDialog(session *sapgui.GuiSession, maxWaitMs int) Sec
 		"waited_ms", maxWaitMs,
 	)
 	return result
+}
+
+// waitForUserDismissedModal polls without pressing any button. The user can
+// handle the dialog in SAP GUI while the worker waits; timeout fails closed.
+func waitForUserDismissedModal(session *sapgui.GuiSession, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		present, title := popupPresent(session)
+		if !present {
+			return nil
+		}
+		slog.Warn("waiting for user to dismiss SAP GUI modal", "title", title, "action", dialogAutomationAction(title))
+		time.Sleep(250 * time.Millisecond)
+	}
+	return fmt.Errorf("user_action_required: modal was not dismissed before timeout")
 }

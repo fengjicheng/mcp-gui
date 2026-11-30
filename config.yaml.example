@@ -2,6 +2,16 @@
 # Copy this file to config.yaml and fill in your actual values
 
 # ============================================================================
+# Server Security and Export Policy
+# ============================================================================
+
+# readonly (default) rejects write-capable tools; full enables explicitly authorized writes
+serverMode: "readonly"
+
+# All grid exports must stay below this directory; existing files are never overwritten
+exportRootDir: "exports"
+
+# ============================================================================
 # Logging Configuration
 # ============================================================================
 
@@ -29,8 +39,15 @@ auditLogFile: "logs/mcp-audit.log"
 # Audit log level: debug, info, warn, error
 auditLogLevel: "debug"
 
-# Directory for storing large MCP response JSON files (when exceeding inline threshold)
+# Directory for storing full MCP response JSON files (opt-in content auditing only)
 auditResultDir: "logs/audit-results"
+
+# Keep SAP result content out of audit logs by default; enable only for an approved diagnostic workflow
+auditContentEnabled: false
+
+# External audit-result retention
+auditResultMaxFiles: 100
+auditResultMaxAgeDays: 7
 
 # ============================================================================
 # Worker Process Configuration
@@ -62,7 +79,8 @@ sapShcutPath: "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\sapshcut.exe"
 # SAP System Configurations
 # ============================================================================
 
-# List of SAP systems (at least one required)
+# Set SAP_DEV_PASSWORD, SAP_QAS_PASSWORD, and SAP_PRD_PASSWORD in the server environment.
+# Secrets must not be stored in this file or sent through MCP prompts/tools.
 sapSystem:
   # Example System 1
   - sid: "DEV"
@@ -70,7 +88,7 @@ sapSystem:
     connName: "/H/sap-dev.example.com/S/3200"
     mandt: "100"
     user: "YOUR_USERNAME"
-    password: "YOUR_PASSWORD"
+    passwordEnv: "SAP_DEV_PASSWORD"
     language: "EN"
 
   # Example System 2
@@ -79,7 +97,7 @@ sapSystem:
     connName: "/H/sap-qas.example.com/S/3200"
     mandt: "200"
     user: "YOUR_USERNAME"
-    password: "YOUR_PASSWORD"
+    passwordEnv: "SAP_QAS_PASSWORD"
     language: "EN"
 
   # Example System 3 (with router string)
@@ -88,5 +106,5 @@ sapSystem:
     connName: "/H/router.example.com/H/sap-prd.example.com/S/3200"
     mandt: "300"
     user: "YOUR_USERNAME"
-    password: "YOUR_PASSWORD"
+    passwordEnv: "SAP_PRD_PASSWORD"
     language: "EN"

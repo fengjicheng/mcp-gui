@@ -63,72 +63,8 @@ func setLoginFieldsBatch(session *sapgui.GuiSession, cfg *config.Config) error {
 }
 
 // ============================================================================
-// 组件查找
-// ============================================================================
-
-// matchesTypeAndText 检查组件是否匹配类型和文本
-func matchesTypeAndText(comp *sapgui.GuiComponent, typ string, candidates []string) bool {
-	if comp.Type() != typ {
-		return false
-	}
-
-	// 转换为 GuiVComponent 以访问 Text 和 Tooltip
-	vcomp := comp.AsGuiVComponent()
-	if vcomp == nil {
-		return false
-	}
-	defer vcomp.Release()
-
-	text, _ := vcomp.Text()
-	tooltip, _ := vcomp.Tooltip()
-	textLower := strings.ToLower(text)
-	tooltipLower := strings.ToLower(tooltip)
-
-	for _, candidate := range candidates {
-		lower := strings.ToLower(candidate)
-		if strings.Contains(textLower, lower) || strings.Contains(tooltipLower, lower) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// findComponentByTypeAndText 按类型和文本查找组件（使用 sapgui 封装替代 BFS）
-func findComponentByTypeAndText(container *sapgui.GuiContainer, typ string, candidates []string) (*sapgui.GuiComponent, error) {
-	// 获取所有子组件（递归）
-	children, err := container.GetAllChildren(true)
-	if err != nil {
-		return nil, fmt.Errorf("获取子组件失败: %w", err)
-	}
-
-	// 保持 120 节点扫描上限作为安全保护
-	maxScan := 120
-	if len(children) > maxScan {
-		children = children[:maxScan]
-	}
-
-	// 线性搜索匹配组件
-	var match *sapgui.GuiComponent
-	for _, child := range children {
-		if match == nil && matchesTypeAndText(child, typ, candidates) {
-			match = child
-		} else {
-			child.Release()
-		}
-	}
-	if match == nil {
-		return nil, fmt.Errorf("未找到类型 %s 包含文本 %v 的组件", typ, candidates)
-	}
-	return match, nil
-}
-
-// ============================================================================
 // 弹窗处理
 // ============================================================================
-
-// loginPopupCandidates 登录后弹窗确认按钮的候选文本
-var loginPopupCandidates = []string{"继续", "continue", "确定", "ok"}
 
 // popupPresent 检测 wnd[1] 弹窗是否存在，返回是否存在与窗口标题
 func popupPresent(session *sapgui.GuiSession) (bool, string) {
@@ -149,16 +85,6 @@ func popupPresent(session *sapgui.GuiSession) (bool, string) {
 
 	title, _ := vcomp.Text()
 	return true, title
-}
-
-// dismissLoginPopup is retained for compatibility but never presses a button.
-// Unknown SAP GUI dialogs require explicit user action.
-func dismissLoginPopup(session *sapgui.GuiSession) error {
-	present, title := popupPresent(session)
-	if !present {
-		return nil
-	}
-	return fmt.Errorf("user_action_required: SAP GUI modal %q must be handled by the user", title)
 }
 
 // ============================================================================

@@ -5,11 +5,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
+
 	"sap-gui-mcp/config"
 	"sap-gui-mcp/sapgui"
 	"sap-gui-mcp/utils"
-	"strings"
-	"time"
 )
 
 func gridViewDispatchDirect(req pipeWorkerRequest, elementID, action string, payload map[string]interface{}) (map[string]interface{}, error) {
@@ -520,21 +521,15 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 		return gridViewExportFailure("save_export_file", "export_save_failed", menuItems, fmt.Errorf("press export save button: %w", err))
 	}
 
-	dialogResult := WaitAndDismissSecurityDialog(session, 60000)
-
-	if dialogResult.Found {
-		if dialogResult.Dismissed {
-			slog.Info("Grid view export completed, security dialog was dismissed",
-				"element_id", responseElementID(elementID),
-				"dialog_title", dialogResult.Title,
-				"waited_ms", dialogResult.WaitedMs,
-			)
-		} else {
-			if dialogResult.Error != nil {
-				return gridViewExportFailure("handle_security_dialog", "export_security_dialog_failed", menuItems,
-					fmt.Errorf("security dialog handling failed: %w. Dialog title: %s. Manual intervention may be required", dialogResult.Error, dialogResult.Title))
-			}
+	if present, title := popupPresent(session); present {
+		if err := waitForUserDismissedModal(session, 60*time.Second); err != nil {
+			return gridViewExportFailure("handle_security_dialog", "export_security_user_action_required", menuItems,
+				fmt.Errorf("user_action_required: export modal %q must be handled by the user: %w", title, err))
 		}
+		slog.Info("Grid view export modal dismissed by user",
+			"element_id", responseElementID(elementID),
+			"dialog_title", title,
+		)
 	} else {
 		slog.Debug("Grid view export completed without security dialog",
 			"element_id", responseElementID(elementID),

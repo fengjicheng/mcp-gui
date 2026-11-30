@@ -149,7 +149,8 @@ func GetAllComponents() []ComponentInfo {
 			TypeName:    "GuiPasswordField",
 			ClassName:   "GuiPasswordField",
 			Description: "密码输入框",
-			Tools:       []string{"text", "element_cursor"},
+			Tools:       []string{"element_cursor"},
+			Notes:       "只读检查；MCP text.set 拒绝写入密码字段。",
 		},
 		{
 			Prefix:      "lbl",

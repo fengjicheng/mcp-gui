@@ -39,7 +39,7 @@ type SapSystem struct {
 	ConnName    string `yaml:"connName"`
 	Mandt       string `yaml:"mandt"`
 	User        string `yaml:"user"`
-	Password    string `yaml:"password"`
+	Password    string `yaml:"-"`
 	PasswordEnv string `yaml:"passwordEnv"`
 	Language    string `yaml:"language"`
 }

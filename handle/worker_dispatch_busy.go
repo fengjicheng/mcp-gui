@@ -40,7 +40,7 @@ func (s *Server) preflightWorkerDispatch(ctx context.Context, role string, req p
 		return &blocked
 	}
 	if block := s.sessionManager.recordDispatchEvidenceBefore(req.SessionID, req, probeCall); block != nil {
-		defaultPipeWorkerManager.terminalCloseSession(req.SessionID, time.Now(), probeCall.PID, block.ErrorCode, errors.New(block.Message))
+		defaultPipeWorkerManager.terminalCloseSession(req.SessionID, time.Now(), probeCall.PID, "", block.ErrorCode, errors.New(block.Message))
 		blocked := pipeWorkerPreflightBlockedCall(role, req.SessionID, block.WaitState, block.ErrorCode, block.Message, block.State, nil)
 		return &blocked
 	}

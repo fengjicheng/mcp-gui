@@ -346,6 +346,20 @@ func TestForegroundTimeoutRetiresWorkerAndCompletesWrite(t *testing.T) {
 	}
 }
 
+func TestStopBusyPollingJoinsLoop(t *testing.T) {
+	manager := newSessionManager()
+	manager.startBusyPolling()
+	manager.mu.RLock()
+	done := manager.busyPollDone
+	manager.mu.RUnlock()
+	manager.stopBusyPolling()
+	select {
+	case <-done:
+	default:
+		t.Fatal("stopBusyPolling returned before the loop exited")
+	}
+}
+
 func TestHeartbeatFailureRetiresWorker(t *testing.T) {
 	worker := newTestManagedPipeWorker("con[0]/ses[0]")
 	worker.recordHealthCheckResult(pipeWorkerCallResult{}, errors.New("heartbeat failed"))
@@ -367,7 +381,7 @@ func TestTerminalCloseSessionDoesNotKillReplacementWorker(t *testing.T) {
 	replacement.startedAt = destroyedAt.Add(time.Second)
 	manager.workers[pipeWorkerKey(sessionID)] = replacement
 
-	manager.terminalCloseSession(sessionID, destroyedAt, 0, "session_destroyed", errors.New("session destroyed"))
+	manager.terminalCloseSession(sessionID, destroyedAt, 0, "", "session_destroyed", errors.New("session destroyed"))
 	if replacement.isClosed() {
 		t.Error("stale session_destroyed event closed a newer worker")
 	}
@@ -382,9 +396,25 @@ func TestTerminalCloseSessionDoesNotKillDifferentWorkerPID(t *testing.T) {
 	replacement.startedAt = occurredAt.Add(-time.Second)
 	manager.workers[pipeWorkerKey(sessionID)] = replacement
 
-	manager.terminalCloseSession(sessionID, occurredAt, 1, "session_identity_mismatch", errors.New("identity mismatch"))
+	manager.terminalCloseSession(sessionID, occurredAt, 1, "", "session_identity_mismatch", errors.New("identity mismatch"))
 	if replacement.isClosed() {
 		t.Error("preflight failure closed a replacement worker with a different PID")
+	}
+}
+
+func TestTerminalCloseSessionDoesNotKillDifferentWorkerEpoch(t *testing.T) {
+	const sessionID = "con[0]/ses[0]"
+	occurredAt := time.Now()
+	manager := newPipeWorkerManager()
+	replacement := newTestManagedPipeWorker(sessionID)
+	replacement.pid = 1
+	replacement.workerEpoch = "new-epoch"
+	replacement.startedAt = occurredAt.Add(-time.Second)
+	manager.workers[pipeWorkerKey(sessionID)] = replacement
+
+	manager.terminalCloseSession(sessionID, occurredAt, 1, "old-epoch", "session_destroyed", errors.New("session destroyed"))
+	if replacement.isClosed() {
+		t.Error("stale worker epoch closed a replacement worker")
 	}
 }
 
@@ -396,7 +426,7 @@ func TestTerminalCloseSessionClosesWorkerFromDestroyedGeneration(t *testing.T) {
 	worker.startedAt = destroyedAt.Add(-time.Second)
 	manager.workers[pipeWorkerKey(sessionID)] = worker
 
-	manager.terminalCloseSession(sessionID, destroyedAt, 0, "session_destroyed", errors.New("session destroyed"))
+	manager.terminalCloseSession(sessionID, destroyedAt, 0, "", "session_destroyed", errors.New("session destroyed"))
 	select {
 	case <-worker.terminalDone:
 	case <-time.After(time.Second):

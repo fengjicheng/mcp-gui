@@ -293,3 +293,53 @@ func TestActionConfirmationChallengeExpiryMetadata(t *testing.T) {
 		t.Fatalf("confirmation_expires_at %q is not RFC3339: %v", expires, err)
 	}
 }
+
+func TestEquivalentWritePathsRequireConfirmation(t *testing.T) {
+	s := newActionConfirmationTestServer(t)
+	base := map[string]interface{}{
+		"session_id": "con[0]/ses[1]",
+		"element_id": "wnd[0]/usr/grid[0]",
+	}
+	tests := []struct {
+		name    string
+		args    map[string]interface{}
+		handler func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error)
+	}{
+		{
+			name:    "grid row press",
+			args:    map[string]interface{}{"action": "press_button", "row_index": 0, "column": "MATNR"},
+			handler: s.GridViewActionHandler,
+		},
+		{
+			name:    "grid toolbar press",
+			args:    map[string]interface{}{"action": "press", "button_id": "wnd[0]/tbar[1]/btn[8]"},
+			handler: s.GridViewToolbarHandler,
+		},
+		{
+			name:    "F8 key",
+			args:    map[string]interface{}{"key": "F8", "window_id": "wnd[0]"},
+			handler: s.SendKeyHandler,
+		},
+		{
+			name:    "tree item press",
+			args:    map[string]interface{}{"operation": "item", "action": "press_button", "node_key": "000001", "item_name": "1"},
+			handler: s.handleTreeItem,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := make(map[string]interface{}, len(base)+len(tt.args))
+			for key, value := range base {
+				args[key] = value
+			}
+			for key, value := range tt.args {
+				args[key] = value
+			}
+			result, err := tt.handler(context.Background(), mcp.CallToolRequest{Params: mcp.CallToolParams{Arguments: args}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireConfirmationChallenge(t, result)
+		})
+	}
+}

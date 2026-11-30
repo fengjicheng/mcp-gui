@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -175,7 +176,7 @@ func actionConfirmationChallenge(target actionConfirmationTarget, token string, 
 
 func (s *Server) issueActionConfirmation(target actionConfirmationTarget, fingerprint string) (string, time.Time, error) {
 	random := make([]byte, actionConfirmationTokenBytes)
-	if _, err := rand.Read(random); err != nil {
+	if _, err := io.ReadFull(rand.Reader, random); err != nil {
 		return "", time.Time{}, fmt.Errorf("create confirmation token: %w", err)
 	}
 	token := hex.EncodeToString(random)

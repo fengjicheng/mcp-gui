@@ -198,7 +198,8 @@ type sessionManager struct {
 	connectionTransitionTombs  map[string]sessionTransitionTombstone
 	counterExhaustedAt         map[string]time.Time
 	stopChan                   chan struct{} // busy polling stop signal
-	prevSessionCount           int           // session topology tracking
+	busyPollDone               chan struct{}
+	prevSessionCount           int // session topology tracking
 }
 
 func newSessionManager() *sessionManager {
@@ -2576,7 +2577,7 @@ func writeOpPolicy(_ string, req pipeWorkerRequest) bool {
 		return true
 	case "grid_view/dispatch":
 		switch strings.ToLower(strings.TrimSpace(stringPayload(req.Payload, "grid_action"))) {
-		case "is_hotspot", "get_selected_rows", "get_cell", "get_current_cell", "list_toolbar_buttons",
+		case "is_hotspot", "get_selected_rows", "get_cell", "get_current_cell", "list_toolbar_buttons", "list_menu_items", "toolbar_list_menu_items",
 			"get_column_order", "get_selection_mode", "get_title", "get_sort_type":
 			return false
 		}

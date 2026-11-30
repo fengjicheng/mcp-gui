@@ -135,3 +135,21 @@ func TestSecurePathAppliesProtectedDACL(t *testing.T) {
 		t.Fatal("DACL is not protected")
 	}
 }
+
+func TestPlaintextYAMLPasswordIsRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := []byte("sapGuiPath: \"C:\\\\SAP\\\\saplogon.exe\"\n" +
+		"sapShcutPath: \"C:\\\\SAP\\\\sapshcut.exe\"\n" +
+		"sapSystem:\n" +
+		"  - sid: \"R1E\"\n" +
+		"    connName: \"R1E\"\n" +
+		"    mandt: \"800\"\n" +
+		"    user: \"basis\"\n" +
+		"    password: \"plaintext-secret\"\n")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfigPath(path); err == nil {
+		t.Fatal("loadConfigPath accepted plaintext YAML password")
+	}
+}

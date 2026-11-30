@@ -568,20 +568,3 @@ func GetSapSystemBySID(sid string) (*SapSystem, error) {
 
 	return nil, fmt.Errorf("SAP system with SID '%s' not found", sid)
 }
-
-// GetDefaultSapSystem 获取默认 SAP 系统配置。
-func GetDefaultSapSystem() (*SapSystem, error) {
-	cfg, err := GetConfig()
-	if err != nil {
-		return nil, err
-	}
-
-	mu.RLock()
-	defer mu.RUnlock()
-
-	if len(cfg.SapSystem) == 0 {
-		return nil, fmt.Errorf("no SAP systems configured")
-	}
-
-	return &cfg.SapSystem[0], nil
-}

@@ -865,12 +865,12 @@ func (m *pipeWorkerManager) ShutdownAll() {
 	}
 }
 
-func (m *pipeWorkerManager) terminalCloseSession(sessionID string, occurredAt time.Time, expectedPID int, reason string, cause error) {
+func (m *pipeWorkerManager) terminalCloseSession(sessionID string, occurredAt time.Time, expectedPID int, expectedEpoch, reason string, cause error) {
 	key := pipeWorkerKey(canonicalSessionIDInput(sessionID))
 	m.mu.Lock()
 	worker := m.workers[key]
 	m.mu.Unlock()
-	if worker == nil || (expectedPID > 0 && worker.pid != expectedPID) {
+	if worker == nil || (expectedPID > 0 && worker.pid != expectedPID) || (expectedEpoch != "" && worker.workerEpoch != expectedEpoch) {
 		return
 	}
 	if occurredAt.IsZero() || worker.startedAt.IsZero() || !worker.startedAt.After(occurredAt) {
@@ -1250,9 +1250,10 @@ func (w *managedPipeWorker) readLoop() {
 			if notif.Event == "session_destroyed" {
 				occurredAt, err := time.Parse(time.RFC3339Nano, notif.Timestamp)
 				if err != nil {
-					occurredAt = time.Now()
+					slog.Warn("ignoring session_destroyed with invalid timestamp", "session_id", notif.SessionID, "worker_pid", w.pid, "error", err)
+					continue
 				}
-				defaultPipeWorkerManager.terminalCloseSession(notif.SessionID, occurredAt, 0, "session_destroyed", fmt.Errorf("SAP GUI session destroyed"))
+				defaultPipeWorkerManager.terminalCloseSession(notif.SessionID, occurredAt, w.pid, w.workerEpoch, "session_destroyed", fmt.Errorf("SAP GUI session destroyed"))
 			}
 		case "response":
 			if err := w.routeResponse(envelope.response()); err != nil {

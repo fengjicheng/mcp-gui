@@ -97,7 +97,7 @@ func preserveClientSafetyEvidence(value interface{}) bool {
 		return false
 	}
 	changed := false
-	for _, key := range []string{"unsafe_until_verified", "retry_safe"} {
+	for _, key := range []string{"unsafe_until_verified", "retry_safe", "action_result_unknown", "operation_state"} {
 		if evidence, exists := structured[key]; exists && evidence != nil {
 			continue
 		}

@@ -271,14 +271,20 @@ func setComponentTextDirect(req pipeWorkerRequest, elementID, value string) (map
 		}
 	}
 
+	if isPasswordTextType(typeInfo.RawType, typeInfo.EffectiveType) {
+		result["error_code"] = "password_field_write_rejected"
+		result["operation_state"] = "failed"
+		result["retry_safe"] = false
+		return result, &pipeWorkerDataError{
+			Err:  fmt.Errorf("text.set refuses GuiPasswordField; use configured server-side login instead"),
+			Data: result,
+		}
+	}
+
 	visual := sapgui.NewGuiVComponentFromComponent(comp)
-	verificationSupported := !strings.EqualFold(strings.TrimSpace(typeInfo.EffectiveType), "GuiPasswordField") &&
-		!strings.EqualFold(strings.TrimSpace(typeInfo.RawType), "GuiPasswordField")
-	actual, err := setTextVerifiedTarget(visual, value, verificationSupported)
+	actual, err := setTextVerifiedTarget(visual, value, true)
 	result["actual_value"] = actual
-	if !verificationSupported {
-		result["verification_state"] = "unsupported"
-	} else if err == nil {
+	if err == nil {
 		result["verification_state"] = "verified"
 	} else {
 		result["verification_state"] = "failed"
@@ -289,7 +295,7 @@ func setComponentTextDirect(req pipeWorkerRequest, elementID, value string) (map
 			result["error_code"] = stageErr.Stage
 			result["operation_state"] = "failed"
 			switch stageErr.Stage {
-			case "verification_unsupported", "readback", "set_text":
+			case "readback", "set_text":
 				result["dispatch_accepted"] = stageErr.Stage != "set_text"
 				result["write_applied"] = stageErr.Stage != "set_text"
 				result["pending"] = true
@@ -303,9 +309,6 @@ func setComponentTextDirect(req pipeWorkerRequest, elementID, value string) (map
 			}
 		}
 		result["message"] = err.Error()
-		if !verificationSupported {
-			delete(result, "actual_value")
-		}
 		return result, &pipeWorkerDataError{Err: err, Data: result}
 	}
 

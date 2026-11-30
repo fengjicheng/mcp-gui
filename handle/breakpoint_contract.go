@@ -4,7 +4,7 @@ import "fmt"
 
 const maxABAPSourceLine = int64(1<<31 - 1)
 
-type abapBreakpointEditor interface {
+type abapBreakpointEditorer interface {
 	IsBreakpointSet(int32) (bool, error)
 	SetBreakpoint(int32) error
 	RemoveBreakpoint(int32) error
@@ -13,7 +13,7 @@ type abapBreakpointEditor interface {
 // mutateAbapBreakpoint performs an idempotent breakpoint mutation only when
 // both the pre-state and post-state are observable. The returned phase tells
 // the worker which contract failed without losing the verification evidence.
-func mutateAbapBreakpoint(editor abapBreakpointEditor, line int, set bool) (map[string]interface{}, string, error) {
+func mutateAbapBreakpoint(editor abapBreakpointEditorer, line int, set bool) (map[string]interface{}, string, error) {
 	data := map[string]interface{}{
 		"line":                line,
 		"breakpoint_verified": false,

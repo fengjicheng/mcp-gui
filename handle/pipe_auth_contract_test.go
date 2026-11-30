@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 type failingRandomReader struct{}
@@ -45,5 +47,19 @@ func TestPipeWorkerEnvironmentContainsSingleAuthToken(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("auth token env count = %d, want 1", count)
+	}
+}
+
+func TestPipeSecurityDescriptorIsProtected(t *testing.T) {
+	attrs, err := currentUserPipeSecurityAttributes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, _, err := attrs.SecurityDescriptor.Control()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if control&windows.SE_DACL_PROTECTED == 0 {
+		t.Fatal("pipe security descriptor DACL is not protected")
 	}
 }

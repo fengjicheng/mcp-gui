@@ -24,17 +24,20 @@ func (f *fakeTextTarget) SetText(value string) error {
 func (f *fakeTextTarget) Text() (string, error) { return f.readValue, f.readErr }
 
 func TestTextSetTypeAllowlist(t *testing.T) {
-	allowed := []string{"GuiTextField", "GuiCTextField", "GuiPasswordField", "GuiOkCodeField"}
+	allowed := []string{"GuiTextField", "GuiCTextField", "GuiOkCodeField"}
 	for _, typ := range allowed {
 		if !isTextSetType(typ, typ) {
 			t.Fatalf("%s should be allowed", typ)
 		}
 	}
-	rejected := []string{"", "GuiLabel", "GuiButton", "GuiShell", "GuiCustomControl", "GuiCheckBox"}
+	rejected := []string{"", "GuiLabel", "GuiButton", "GuiShell", "GuiCustomControl", "GuiCheckBox", "GuiPasswordField"}
 	for _, typ := range rejected {
 		if isTextSetType(typ, typ) {
 			t.Fatalf("%s should be rejected", typ)
 		}
+	}
+	if !isPasswordTextType("GuiTextField", "GuiPasswordField") {
+		t.Fatal("effective GuiPasswordField was not recognized")
 	}
 }
 
@@ -104,7 +107,7 @@ func TestSetTextVerifiedTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("unverifiable password write is unknown", func(t *testing.T) {
+	t.Run("unverifiable target write is unknown", func(t *testing.T) {
 		target := &fakeTextTarget{changeable: true, readValue: ""}
 		_, err := setTextVerifiedTarget(target, "SECRET", false)
 		var stageErr *writeStageError

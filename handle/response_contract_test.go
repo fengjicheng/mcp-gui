@@ -71,7 +71,9 @@ func TestSanitizePreservesSessionSafetyEvidence(t *testing.T) {
 			"unsafe_until_verified": true,
 		},
 		"worker_response": map[string]interface{}{
-			"retry_safe": false,
+			"retry_safe":            false,
+			"action_result_unknown": true,
+			"operation_state":       "dispatched_unknown",
 		},
 	})
 	if err != nil {
@@ -89,6 +91,12 @@ func TestSanitizePreservesSessionSafetyEvidence(t *testing.T) {
 	}
 	if got, exists := structured["retry_safe"]; !exists || got != false {
 		t.Errorf("retry_safe = %#v (exists=%t), want false", got, exists)
+	}
+	if got := structured["action_result_unknown"]; got != true {
+		t.Errorf("action_result_unknown = %#v, want true", got)
+	}
+	if got := structured["operation_state"]; got != "dispatched_unknown" {
+		t.Errorf("operation_state = %#v, want dispatched_unknown", got)
 	}
 	for _, hidden := range []string{"session_state", "worker_response"} {
 		if _, exists := structured[hidden]; exists {

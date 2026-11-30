@@ -58,6 +58,8 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Send a virtual key to the active SAP GUI window. Ordinary keys return a lightweight post-send status probe: statusbar, active window, transaction change, modal popup, and processing state; this does not include the full GUI DOM, so call inspect_sap_gui views=[tree] only when page details are needed. Pre-checks `IsVKeyAllowed` when the coordinator has a safe session. Shortcut aliases: BACK=F3, EXIT=Shift+F3, CANCEL=F12. Supported keys: ENTER, F1-F10, F12, BACK, EXIT, CANCEL, CTRL+S/C/V/Z, SHIFT+F1-F12, CTRL+F1-F12, PAGEUP, PAGEDOWN, CTRL+PAGEUP/PAGEDOWN."),
 		mcp.WithString("key", mcp.Required(), mcp.Description("Key name: ENTER, F1-F12, BACK, EXIT, CANCEL, CTRL+S, SHIFT+F1-F12, CTRL+F1-F12, PAGEUP, PAGEDOWN, etc.")),
 		mcp.WithInteger("wait_time", mcp.DefaultNumber(1000), mcp.Description("Post-send wait in ms. Default 1000, min 500.")),
+		mcp.WithBoolean("confirm", mcp.Description("Confirm F8 execution. Requires the server-issued confirmation_token from the preceding confirmation_required response.")),
+		mcp.WithString("confirmation_token", mcp.Description("Single-use server-issued token bound to session/system/window/action. Repeat the same F8 call with confirm=true after reviewing the challenge.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1.")),
 	), handleServer.SendKeyHandler)
 
@@ -100,7 +102,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 
 	// ==================== 11. text ====================
 	s.AddTool(mcp.NewTool("text",
-		mcp.WithDescription("Read or write single-value text fields (GuiTextField, GuiCTextField, GuiPasswordField, GuiOkCodeField). action=`get` reads the value. action=`set` accepts only writable text component types, writes the Text property, reads it back and fails when the value cannot be verified. It does not send Enter or execute an OKCode. action=`press_f4_help` opens F4 search help for GuiCTextField."),
+		mcp.WithDescription("Read or write single-value text fields (GuiTextField, GuiCTextField, GuiOkCodeField). action=`get` reads the value. action=`set` accepts only writable non-password text component types, writes the Text property, reads it back and fails when the value cannot be verified. GuiPasswordField is inspectable but never writable through MCP. It does not send Enter or execute an OKCode. action=`press_f4_help` opens F4 search help for GuiCTextField."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Text element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("get", "set", "press_f4_help"), mcp.Description("`get`, `set`, or `press_f4_help`.")),
 		mcp.WithString("value", mcp.Description("Text value to set (required for action=set).")),
@@ -243,9 +245,11 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("button_id", mcp.Description("Toolbar button id (for toolbar press/context/list_menu_items).")),
 		mcp.WithString("menu_item_id", mcp.Description("Menu item id (for toolbar select_menu).")),
 		mcp.WithInteger("width", mcp.Description("Column width in chars (for toolbar set_column_width).")),
-		mcp.WithString("directory", mcp.Description("Target directory for export. Default: OS temp directory.")),
+		mcp.WithString("directory", mcp.Description("Target directory for export. Default: configured exportRootDir; paths outside it are rejected.")),
 		mcp.WithString("filename", mcp.Description("Target export filename, e.g. `data.csv` or `report.txt`. Default: `export_<timestamp>.txt`.")),
 		mcp.WithString("encoding", mcp.DefaultString("4110"), mcp.Description("SAP export code page. `4110`=UTF-8, `1100`=ISO-8859-1, `1160`=Windows-1252. Default: `4110`.")),
+		mcp.WithBoolean("confirm", mcp.Description("Confirm grid action=press_button or toolbar action=press. Requires the server-issued confirmation_token.")),
+		mcp.WithString("confirmation_token", mcp.Description("Single-use server-issued token bound to session/system/grid/button/action and row/column parameters.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.GridViewHandler)
 
 	// ==================== 29. tree ====================
@@ -261,6 +265,8 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("path", mcp.Description("Tree path (required for operation=read action=find_by_path).")),
 		mcp.WithInteger("max_nodes", mcp.DefaultNumber(200), mcp.Description("Max nodes for operation=read action=nodes. Default: 200.")),
 		mcp.WithBoolean("include_items", mcp.DefaultBool(false), mcp.Description("Include item text for operation=read action=nodes.")),
+		mcp.WithBoolean("confirm", mcp.Description("Confirm item press_button. Requires the server-issued confirmation_token.")),
+		mcp.WithString("confirmation_token", mcp.Description("Single-use server-issued token bound to session/system/tree/node/item/action.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TreeHandler)
 	// ==================== 30. context_menu_select ====================
 	s.AddTool(mcp.NewTool("context_menu_select",

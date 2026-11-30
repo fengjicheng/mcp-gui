@@ -28,14 +28,14 @@ func (e *writeStageError) Unwrap() error {
 	return e.Err
 }
 
-type buttonPressTarget interface {
+type buttonPressTargeter interface {
 	Changeable() (bool, error)
 	Press() error
 }
 
 // pressVerifiedButtonTarget refuses to call Press unless the button is a
 // changeable GuiButton. A Press COM error is reported as an unknown result.
-func pressVerifiedButtonTarget(target buttonPressTarget) error {
+func pressVerifiedButtonTarget(target buttonPressTargeter) error {
 	changeable, err := target.Changeable()
 	if err != nil {
 		return &writeStageError{Stage: "changeable_read", Err: fmt.Errorf("read button Changeable: %w", err)}
@@ -49,7 +49,7 @@ func pressVerifiedButtonTarget(target buttonPressTarget) error {
 	return nil
 }
 
-type textWriteTarget interface {
+type textWriteTargeter interface {
 	Changeable() (bool, error)
 	SetText(string) error
 	Text() (string, error)
@@ -57,14 +57,23 @@ type textWriteTarget interface {
 
 func isTextSetType(rawType, effectiveType string) bool {
 	switch strings.ToLower(strings.TrimSpace(firstNonEmpty(effectiveType, rawType))) {
-	case "guitextfield", "guictextfield", "guipasswordfield", "guiokcodefield":
+	case "guitextfield", "guictextfield", "guiokcodefield":
 		return true
 	default:
 		return false
 	}
 }
 
-func setTextVerifiedTarget(target textWriteTarget, value string, verificationSupported bool) (string, error) {
+func isPasswordTextType(rawType, effectiveType string) bool {
+	for _, typ := range []string{rawType, effectiveType} {
+		if strings.EqualFold(strings.TrimSpace(typ), "GuiPasswordField") {
+			return true
+		}
+	}
+	return false
+}
+
+func setTextVerifiedTarget(target textWriteTargeter, value string, verificationSupported bool) (string, error) {
 	changeable, err := target.Changeable()
 	if err != nil {
 		return "", &writeStageError{Stage: "changeable_read", Err: fmt.Errorf("read text Changeable: %w", err)}

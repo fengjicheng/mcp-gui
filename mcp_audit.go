@@ -289,16 +289,19 @@ func sessionIDFromContext(ctx context.Context) string {
 const auditRedactedValue = "***REDACTED***"
 
 var sensitiveAuditKeys = map[string]bool{
-	"password":      true,
-	"passwd":        true,
-	"pwd":           true,
-	"token":         true,
-	"authtoken":     true,
-	"authorization": true,
-	"secret":        true,
-	"apikey":        true,
-	"cookie":        true,
+	"password":          true,
+	"passwd":            true,
+	"pwd":               true,
+	"token":             true,
+	"authtoken":         true,
+	"authorization":     true,
+	"secret":            true,
+	"apikey":            true,
+	"cookie":            true,
+	"confirmationtoken": true,
 }
+
+var auditTokenPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{64}\b`)
 
 // redactPayloadForAudit sanitizes every supported MCP request shape before it
 // reaches a log sink. Redaction is recursive so nested metadata cannot bypass
@@ -392,6 +395,8 @@ func redactAuditValue(value any) any {
 		redacted := make([]string, len(typed))
 		copy(redacted, typed)
 		return redacted
+	case string:
+		return auditTokenPattern.ReplaceAllString(typed, auditRedactedValue)
 	default:
 		return value
 	}
@@ -407,12 +412,16 @@ const auditMaxResultBytes = 4096
 func (a *auditLogger) compactResultAttrs(span auditSpan, identifier string, result any) []slog.Attr {
 	toolResult, ok := result.(*mcp.CallToolResult)
 	if !ok || toolResult == nil {
-		return []slog.Attr{slog.Any("result", result)}
+		data, err := json.Marshal(result)
+		if err != nil || a == nil || !a.includeContent {
+			return []slog.Attr{slog.Bool("result_content_omitted", true)}
+		}
+		return []slog.Attr{slog.Int("result_bytes", len(data)), slog.Any("result", redactAuditValue(result))}
 	}
 
 	data, err := json.Marshal(toolResult)
 	if err != nil {
-		return []slog.Attr{slog.Any("result", result)}
+		return []slog.Attr{slog.Bool("result_content_omitted", true)}
 	}
 
 	size := len(data)
@@ -490,7 +499,7 @@ func compactToolResultForAudit(result *mcp.CallToolResult) map[string]interface{
 		out["content_count"] = len(result.Content)
 		out["content_note"] = "content omitted from audit because structuredContent is authoritative"
 	}
-	return out
+	return redactAuditMap(out)
 }
 
 var auditFileSafePattern = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
@@ -522,11 +531,19 @@ func marshalAuditResultFile(result *mcp.CallToolResult) ([]byte, error) {
 	if result == nil {
 		return []byte("null\n"), nil
 	}
-	payload := map[string]interface{}{
-		"content":           result.Content,
+	contentData, err := json.Marshal(result.Content)
+	if err != nil {
+		return nil, err
+	}
+	var content any
+	if err := json.Unmarshal(contentData, &content); err != nil {
+		return nil, err
+	}
+	payload := redactAuditMap(map[string]interface{}{
+		"content":           content,
 		"structuredContent": result.StructuredContent,
 		"isError":           result.IsError,
-	}
+	})
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)

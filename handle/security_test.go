@@ -118,3 +118,14 @@ func TestValidateConfiguredPipeLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyGridMenuListingIsNotAWrite(t *testing.T) {
+	req := pipeWorkerRequest{Tool: "grid_view", Action: "dispatch", Payload: map[string]interface{}{"grid_action": "toolbar_list_menu_items"}}
+	if writeOpPolicy("", req) {
+		t.Fatal("toolbar_list_menu_items was classified as a worker write")
+	}
+	arguments := map[string]interface{}{"operation": "toolbar", "action": "list_menu_items"}
+	if !isReadOnlyToolCallAllowed("grid_view", arguments) {
+		t.Fatal("read-only middleware rejected toolbar list_menu_items")
+	}
+}

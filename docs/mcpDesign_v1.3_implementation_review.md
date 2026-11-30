@@ -28,7 +28,7 @@
 
 | 设计要求 | 实现状态 | 证据 |
 |---------|---------|-----|
-| MCP 接口层必须携带 session_id | ✅ 完全符合 | `tools_register.go`: 所有 36 个工具均强制 session_id 参数 |
+| MCP 接口层按工具语义携带 session_id | ✅ 完全符合 | `tools_register.go`: 27 个会话操作工具强制 `session_id`；`check_gui_busy` 与 `session_manage` 按条件使用；登录、系统发现和 worker 诊断工具不声明 |
 | 同步响应 + 事件外投 | ✅ 完全符合 | 载体 A（tool 响应）+ 载体 B（后续调用附带）已实现 |
 | Session Manager 进程内模块 | ✅ 完全符合 | `handle/session_manager.go` 不持有 COM 对象 |
 | 会话注册表三源汇聚 | ✅ 完全符合 | `session_manager_polling.go:148` refreshRegistryFromWorkers |
@@ -142,7 +142,7 @@ server_mode == readonly? ✅ 已实现（需验证完整性）
 dispatched_unknown 的恢复路径:
   · Busy 轮询探测到 Busy() = false → 自动清除 ✅ 已实现
   · 持续 5 分钟仍 busy → 降级为 unknown ⚠️ 需验证是否实现
-  · session_manage force_recover → 强制清除 ✅ 已实现
+  · MCP 不提供 force_recover；必须等待 worker 最终完成与 Busy=false 证据
 ```
 
 **证据链**: ✅ **Phase 1 证据（1+2）完全实现**，Phase 2 证据（3+4）按设计未实现。
@@ -220,11 +220,11 @@ dispatched_unknown 的恢复路径:
 
 ### 图 10：工具表面分类
 
-设计声明 36 个 MCP 工具，实际代码：
+设计声明 33 个 MCP 工具，实际代码：
 
 ```bash
-$ grep -c "server.AddTool" tools_register.go
-36
+$ grep -c "s.AddTool" tools_register.go
+33
 ```
 
 ✅ **工具数量完全一致**，所有工具均为同步模式，符合 Phase 1 设计。
@@ -277,7 +277,7 @@ $ grep -c "server.AddTool" tools_register.go
 
 ### 3. 证据链记录协议未完整实现
 
-**设计声明**: "协议已定义，但 snapshot_evidence 操作和比对逻辑未实现。当前 dispatched_unknown 只能通过 Busy 轮询或 force_recover 恢复。优先级: P1。"
+**设计声明**: "协议已定义，但 snapshot_evidence 操作和比对逻辑未实现。当前 dispatched_unknown 只能通过 worker 最终完成与 Busy=false 证据恢复。优先级: P1。"
 
 **实际状态**: ✅ **已完整实现**（与设计文档不一致，代码比文档更新）
 
@@ -325,7 +325,7 @@ $ grep -rn "DisabledByServer\|ScriptingModeReadOnly" --include="*.go" . | grep -
 
 **查找结果**: 未在代码中找到 5 分钟超时逻辑，当前只有：
 - Busy 轮询自动恢复（当 Busy=false 时）
-- session_manage force_recover 手动恢复
+- 等待 worker 最终完成并取得证据；MCP 不提供 force_recover
 
 **建议**: 需要确认是否需要补充 5 分钟超时降级，或该设计已被证据链自动恢复机制替代。
 

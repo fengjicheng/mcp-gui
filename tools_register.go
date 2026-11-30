@@ -10,13 +10,14 @@ import (
 )
 
 // registerTools registers every MCP tool provided by this server.
-// Consolidated from 101 tools to 32 unified tools for reduced token overhead.
+// Consolidated from 101 tools to 33 unified tools for reduced token overhead.
 func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	// ==================== 1. open_sap_logon_pad ====================
 	s.AddTool(mcp.NewTool("open_sap_logon_pad",
 		mcp.WithDescription("Open the SAP Logon pad. (1) Check whether SAP GUI is already running; (2) launch it if not; (3) optionally auto-login. Run `get_system_search` first to see available systems. For systems returned with Source='config', prefer this tool with auto_login=true and system=<Sid>; config passwords are used internally and are never exposed."),
 		mcp.WithNumber("launch_wait_seconds", mcp.DefaultNumber(30), mcp.Description("Seconds to wait after launch. Default: 30.")),
 		mcp.WithBoolean("auto_login", mcp.DefaultBool(true), mcp.Description("Whether to auto-login using config.yaml credentials. Default: true.")),
+		mcp.WithBoolean("force", mcp.DefaultBool(false), mcp.Description("Open a new connection even when the requested system already has a session. Default: false.")),
 		mcp.WithString("system", mcp.Description("System SID such as `PRD` or `DEV`. When omitted uses config.yaml default.")),
 	), handleServer.OpenSapLogonPadHandler)
 
@@ -350,5 +351,5 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Return diagnostic information about all managed pipe workers, including health status, heartbeat timing, and process info. Use this to diagnose worker health issues, identify unresponsive workers, or monitor worker lifecycle. Health status: healthy (recent heartbeat), degraded (heartbeat delayed), failed (heartbeat timeout), closed (worker terminated).")),
 		handleServer.HandleWorkerDiagnostics)
 
-	slog.Info("Registered all MCP tools", "count", 36)
+	slog.Info("Registered all MCP tools", "count", 33)
 }

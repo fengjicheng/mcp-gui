@@ -8,13 +8,13 @@
 # Main application log file path (relative or absolute)
 logFile: "logs/sapguimcp.log"
 
-# Log level: trace, debug, info, warn, error
+# Log level: debug, info, warn, error
 logLevel: "debug"
 
 # Log file rotation settings
 logMaxSize: 100      # Maximum size in MB before rotation
-logMaxBackups: 3     # Number of old log files to retain
-logMaxAge: 7         # Maximum days to retain old log files
+logMaxBackups: 3     # Old log files to retain; 0 keeps all backups
+logMaxAge: 7         # Days to retain old log files; 0 disables age-based deletion
 
 # ============================================================================
 # MCP Audit Logging
@@ -26,19 +26,11 @@ auditLogEnabled: true
 # Audit log file path
 auditLogFile: "logs/mcp-audit.log"
 
-# Audit log level: trace, debug, info, warn, error
+# Audit log level: debug, info, warn, error
 auditLogLevel: "debug"
 
 # Directory for storing large MCP response JSON files (when exceeding inline threshold)
 auditResultDir: "logs/audit-results"
-
-# ============================================================================
-# MCP Response Format
-# ============================================================================
-
-# Response text mode for MCP fallback text
-# Options: "toml" (TOML summary), "json" (full JSON), "structured_only" (only structuredContent)
-responseTextMode: "toml"
 
 # ============================================================================
 # Worker Process Configuration
@@ -55,18 +47,6 @@ workerStartupTimeoutSeconds: 5
 
 # Worker process log directory
 workerLogDir: "logs/workers"
-
-# ============================================================================
-# Smart Dispatch Configuration
-# ============================================================================
-
-# Smart dispatch attempts quick worker first, falls back to full worker on timeout
-smartDispatch:
-  enabled: true
-  quickTimeoutSeconds: 3
-  enabledForOperations:
-    - "component/find_by_id"
-    - "inspect/screen"
 
 # ============================================================================
 # SAP GUI Paths

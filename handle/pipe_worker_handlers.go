@@ -525,18 +525,14 @@ func handleComponentGetText(req pipeWorkerRequest, info pipeWorkerInfo) pipeWork
 
 // handleComponentSetText handles component/set_text requests.
 func handleComponentSetText(req pipeWorkerRequest, info pipeWorkerInfo) pipeWorkerResponse {
-	return actionHandler([]string{"element_id"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
+	return contractActionHandler([]string{"element_id"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
 		elementID := stringPayload(req.Payload, "element_id")
 		value := rawStringPayload(req.Payload, "value")
-		if err := setComponentTextDirect(req, elementID, value); err != nil {
-			return nil, "", err
+		data, err := setComponentTextDirect(req, elementID, value)
+		if err != nil {
+			return data, "", err
 		}
-		return map[string]interface{}{
-			"element_id":         elementID,
-			"operation_kind":     "property_write",
-			"operation_state":    "applied",
-			"verification_state": "not_performed",
-		}, "text set", nil
+		return data, "text set and read back", nil
 	})(req, info)
 }
 
@@ -553,7 +549,7 @@ func handleComponentSetFocus(req pipeWorkerRequest, info pipeWorkerInfo) pipeWor
 
 // handleComponentPressButton handles component/press_button requests (via session/press_button).
 func handleComponentPressButton(req pipeWorkerRequest, info pipeWorkerInfo) pipeWorkerResponse {
-	return actionHandler([]string{"button_id"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
+	return contractActionHandler([]string{"button_id"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
 		buttonID := stringPayload(req.Payload, "button_id")
 		waitTime, _ := intPayload(req.Payload, "wait_time")
 		data, err := pressButtonWithPostStateDirect(req, buttonID, waitTime)
@@ -848,7 +844,15 @@ func handleSessionSendVKey(req pipeWorkerRequest, info pipeWorkerInfo) pipeWorke
 func handleSessionSendCommand(req pipeWorkerRequest, info pipeWorkerInfo) pipeWorkerResponse {
 	return actionHandler([]string{"command"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
 		command := stringPayload(req.Payload, "command")
-		if err := sendCommandDirect(req, command); err != nil {
+		confirmed := false
+		if value, exists := req.Payload["confirm"]; exists {
+			typed, ok := value.(bool)
+			if !ok {
+				return nil, "", fmt.Errorf("payload.confirm must be a boolean")
+			}
+			confirmed = typed
+		}
+		if err := sendCommandDirect(req, command, confirmed); err != nil {
 			return nil, "", err
 		}
 		dispatch := normalizeCommandDispatch(command)
@@ -863,7 +867,7 @@ func handleSessionSendCommand(req pipeWorkerRequest, info pipeWorkerInfo) pipeWo
 
 // handleSessionPressButton handles session/press_button requests.
 func handleSessionPressButton(req pipeWorkerRequest, info pipeWorkerInfo) pipeWorkerResponse {
-	return actionHandler([]string{"button_id"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
+	return contractActionHandler([]string{"button_id"}, func(req pipeWorkerRequest) (map[string]interface{}, string, error) {
 		buttonID := stringPayload(req.Payload, "button_id")
 		waitTime, _ := intPayload(req.Payload, "wait_time")
 		data, err := pressButtonWithPostStateDirect(req, buttonID, waitTime)

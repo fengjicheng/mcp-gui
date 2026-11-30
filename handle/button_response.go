@@ -26,30 +26,30 @@ func cleanPressButtonResultMap(data map[string]interface{}) map[string]interface
 	}
 	if pressed, ok := data["pressed"]; ok {
 		out["pressed"] = pressed
-	} else if success, ok := out["success"].(bool); ok && success {
-		out["pressed"] = true
+	} else {
+		out["pressed"] = false
 	}
 	copyPresent(out, data, "element_id")
 	if message := cleanPressButtonMessage(data["message"]); message != "" {
 		out["message"] = message
 	}
 	copyPresent(out, data, "error_code", "wait_state")
+	copyPresent(out, data, "valid", "can_bypass", "missing_fields", "bypass")
+	copyPresent(out, data, "failure")
 	copyPresent(out, data,
 		"dispatch_accepted",
 		"retry_safe",
 		"operation_state",
+		"business_success",
+		"pending",
+		"verified",
+		"verification_state",
+		"action_result_unknown",
 		"source_session_id",
 		"debug_session_id",
 		"debugger_verification_state",
 	)
-	if success, ok := out["success"].(bool); ok && !success {
-		if out["message"] == nil {
-			out["message"] = "failed to press button"
-		}
-		applyPressButtonFrozenContract(out, data)
-		return out
-	}
-	copyPresent(out, data, "processing", "screen_changed", "window_changed", "statusbar_changed", "popup_detected", "requires_modal_dismissal", "active_windows")
+	copyPresent(out, data, "processing", "screen_changed", "window_changed", "statusbar_changed", "popup_detected", "requires_modal_dismissal", "active_windows", "modals")
 	if statusbar := pressButtonStatusbar(data); len(statusbar) > 0 {
 		out["statusbar"] = statusbar
 	}
@@ -58,6 +58,13 @@ func cleanPressButtonResultMap(data map[string]interface{}) map[string]interface
 	}
 	if transaction := pressButtonTransaction(data); len(transaction) > 0 {
 		out["transaction"] = transaction
+	}
+	if success, ok := out["success"].(bool); ok && !success {
+		if out["message"] == nil {
+			out["message"] = "failed to press button"
+		}
+		applyPressButtonFrozenContract(out, data)
+		return out
 	}
 	if semantic := copyNonEmpty(data, "semantic_result", "breakpoint_toggle_button"); len(semantic) > 0 {
 		out["semantic"] = semantic

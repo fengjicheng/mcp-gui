@@ -26,17 +26,32 @@ func (s *Server) SendCommandHandler(ctx context.Context, request mcp.CallToolReq
 	if err != nil {
 		return ErrorResponse("command parameter is required: %v", err)
 	}
+	confirmed := false
+	if value, exists := request.GetArguments()["confirm"]; exists {
+		var ok bool
+		confirmed, ok = value.(bool)
+		if !ok {
+			return ErrorResponse("confirm parameter must be a boolean")
+		}
+	}
+	if err := validateCommandConfirmation(command, confirmed); err != nil {
+		return sendCommandRejectedResponse(command, normalizeCommandDispatch(command), sessionID, err)
+	}
 
 	dispatch := normalizeCommandDispatch(command)
 	waitTime := max(request.GetInt("wait_time", 1000), 500)
+	busyTimeout, err := busyTimeoutSeconds(request.GetArguments())
+	if err != nil {
+		return ErrorResponse("%s", err)
+	}
 	includeDom := request.GetBool("get_gui_dom_tree", false)
 	if sessionID == "" {
 		return sendCommandStaticFailure(command, dispatch, "", "session_not_resolved", "session_id did not resolve to a canonical session reference")
 	}
-	return s.sendCommandPipeFastResult(ctx, sessionID, command, waitTime, includeDom)
+	return s.sendCommandPipeFastResult(ctx, sessionID, command, waitTime, busyTimeout, includeDom, confirmed)
 }
 
-func (s *Server) sendCommandPipeFastResult(ctx context.Context, sessionID, command string, waitTime int, includeDom bool) (*mcp.CallToolResult, error) {
+func (s *Server) sendCommandPipeFastResult(ctx context.Context, sessionID, command string, waitTime, busyTimeout int, includeDom bool, confirmed bool) (*mcp.CallToolResult, error) {
 	dispatch := normalizeCommandDispatch(command)
 	mainRef := canonicalSessionIDInput(sessionID)
 	if mainRef == "" {
@@ -51,6 +66,7 @@ func (s *Server) sendCommandPipeFastResult(ctx context.Context, sessionID, comma
 		DeadlineMS: int(pipeWorkerRequestTimeout().Milliseconds()),
 		Payload: map[string]interface{}{
 			"command": command,
+			"confirm": confirmed,
 		},
 	}
 	dispatchCtx := ctx
@@ -71,7 +87,7 @@ func (s *Server) sendCommandPipeFastResult(ctx context.Context, sessionID, comma
 				if resultSessionID == "" {
 					return sendCommandResolvedSessionUnavailable(command, dispatch, mainRef, outcome)
 				}
-				result, resultErr := s.buildSendCommandPipeResponse(ctx, command, dispatch, resultSessionID, waitTime, includeDom, nil)
+				result, resultErr := s.buildSendCommandPipeResponse(ctx, command, dispatch, resultSessionID, waitTime, busyTimeout, includeDom, nil)
 				if resultErr != nil {
 					return result, resultErr
 				}
@@ -112,7 +128,7 @@ func (s *Server) sendCommandPipeFastResult(ctx context.Context, sessionID, comma
 		}
 	}
 
-	return s.buildSendCommandPipeResponse(ctx, command, dispatch, mainRef, waitTime, includeDom, nil)
+	return s.buildSendCommandPipeResponse(ctx, command, dispatch, mainRef, waitTime, busyTimeout, includeDom, nil)
 }
 
 func sendCommandResolvedSessionUnavailable(command string, dispatch commandDispatch, sourceSessionID string, outcome sessionTransitionOutcome) (*mcp.CallToolResult, error) {
@@ -122,6 +138,8 @@ func sendCommandResolvedSessionUnavailable(command string, dispatch commandDispa
 		"normalized_command": dispatch.NormalizedCommand,
 		"operation_state":    "unavailable",
 		"dispatch_accepted":  true,
+		"business_success":   false,
+		"pending":            false,
 		"retry_safe":         false,
 		"source_session_id":  canonicalSessionIDInput(sourceSessionID),
 		"session_transition": transitionOutcomeMap(outcome),
@@ -142,6 +160,8 @@ func sendCommandTransitionDispatchFailed(command string, dispatch commandDispatc
 		"normalized_command": dispatch.NormalizedCommand,
 		"operation_state":    transitionStateDispatchFailed,
 		"dispatch_accepted":  false,
+		"business_success":   false,
+		"pending":            false,
 		"retry_safe":         true,
 		"source_session_id":  canonicalSessionIDInput(sourceSessionID),
 		"error_code":         errorCode,
@@ -154,17 +174,22 @@ func sendCommandTransitionDispatchFailed(command string, dispatch commandDispatc
 }
 
 func sendCommandTransitionUnresolved(command string, dispatch commandDispatch, sourceSessionID string, outcome sessionTransitionOutcome) (*mcp.CallToolResult, error) {
-	return JSONResponse(map[string]interface{}{
-		"success":            true,
-		"command":            command,
-		"normalized_command": dispatch.NormalizedCommand,
-		"operation_state":    transitionStateUnresolved,
-		"dispatch_accepted":  true,
-		"retry_safe":         false,
-		"source_session_id":  sourceSessionID,
-		"session_transition": transitionOutcomeMap(outcome),
-		"message":            "SAP command dispatch was accepted, but the watcher has not resolved the result session.",
-	})
+	result := map[string]interface{}{
+		"success":               false,
+		"command":               command,
+		"normalized_command":    dispatch.NormalizedCommand,
+		"operation_state":       transitionStateUnresolved,
+		"dispatch_accepted":     true,
+		"business_success":      false,
+		"pending":               true,
+		"retry_safe":            false,
+		"action_result_unknown": true,
+		"source_session_id":     sourceSessionID,
+		"session_transition":    transitionOutcomeMap(outcome),
+		"error_code":            "session_transition_unresolved",
+		"message":               "SAP command dispatch was accepted, but the watcher has not resolved the result session.",
+	}
+	return JSONResponse(result)
 }
 
 func transitionOutcomeMap(outcome sessionTransitionOutcome) map[string]interface{} {
@@ -184,12 +209,35 @@ func transitionOutcomeMap(outcome sessionTransitionOutcome) map[string]interface
 	return result
 }
 
+func sendCommandRejectedResponse(command string, dispatch commandDispatch, sessionID string, err error) (*mcp.CallToolResult, error) {
+	return JSONResponse(map[string]interface{}{
+		"success":               false,
+		"command":               command,
+		"normalized_command":    dispatch.NormalizedCommand,
+		"session_id":            canonicalSessionIDInput(sessionID),
+		"operation_state":       "rejected",
+		"dispatch_accepted":     false,
+		"business_success":      false,
+		"pending":               false,
+		"retry_safe":            true,
+		"requires_confirmation": true,
+		"error_code":            "dangerous_command_confirmation_required",
+		"message":               err.Error(),
+	})
+}
+
 func sendCommandStaticFailure(command string, dispatch commandDispatch, sessionID, reason, text string) (*mcp.CallToolResult, error) {
 	return JSONResponse(map[string]interface{}{
 		"success":            false,
 		"command":            command,
 		"normalized_command": dispatch.NormalizedCommand,
 		"session_id":         canonicalSessionIDInput(sessionID),
+		"operation_state":    "dispatch_failed",
+		"dispatch_accepted":  false,
+		"business_success":   false,
+		"pending":            false,
+		"retry_safe":         true,
+		"error_code":         reason,
 		"message":            "SAP command could not be dispatched",
 		"failure": map[string]interface{}{
 			"type":   "dispatch_error",
@@ -203,27 +251,70 @@ func sendCommandStaticFailure(command string, dispatch commandDispatch, sessionI
 	})
 }
 
-func (s *Server) buildSendCommandPipeResponse(ctx context.Context, command string, dispatch commandDispatch, sessionID string, waitTime int, includeDom bool, dispatchErr error) (*mcp.CallToolResult, error) {
+func (s *Server) buildSendCommandPipeResponse(ctx context.Context, command string, dispatch commandDispatch, sessionID string, waitTime, busyTimeout int, includeDom bool, dispatchErr error) (*mcp.CallToolResult, error) {
 	if waitTime > 0 {
 		time.Sleep(time.Duration(min(waitTime, 3000)) * time.Millisecond)
 	}
-	screen := s.collectSendCommandPipeScreen(ctx, sessionID, includeDom)
 	result := map[string]interface{}{
-		"success":            true,
-		"command":            command,
-		"normalized_command": dispatch.NormalizedCommand,
-		"session_id":         canonicalSessionIDInput(sessionID),
-		"message":            "SAP command completed",
+		"success":             false,
+		"command":             command,
+		"normalized_command":  dispatch.NormalizedCommand,
+		"session_id":          canonicalSessionIDInput(sessionID),
+		"busy_timeout":        busyTimeout,
+		"screen":              emptySendCommandScreen(),
+		"application_toolbar": emptySendCommandToolbar(),
+		"user_area":           emptySendCommandUserArea(),
+		"post_action_state":   "available",
 	}
-	for key, value := range screen {
-		result[key] = value
+	postActionErrors := make([]map[string]interface{}, 0, 1)
+	if dispatchErr == nil {
+		waitData, waitErr := s.waitSendCommandIdle(ctx, sessionID, busyTimeout)
+		if len(waitData) > 0 {
+			result["processing_wait"] = waitData
+		}
+		if waitErr != nil {
+			postActionErrors = append(postActionErrors, sendCommandPostActionError("processing_wait_failed", waitErr))
+		}
 	}
-	if failure := detectSendCommandFailure(screen, dispatchErr); failure != nil {
-		result["success"] = false
-		result["failure"] = failure
-		result["message"] = sendCommandFailureMessage(failure)
+	if len(postActionErrors) == 0 {
+		screen := s.collectSendCommandPipeScreen(ctx, sessionID, includeDom)
+		for key, value := range screen {
+			result[key] = value
+		}
 	}
+	if len(postActionErrors) > 0 {
+		result["post_action_state"] = "unavailable"
+		result["post_action_error_code"] = postActionErrors[0]["error_code"]
+		result["post_action_errors"] = postActionErrors
+	}
+	finalizeSendCommandResult(result, dispatchErr)
 	return JSONResponse(result)
+}
+
+func (s *Server) waitSendCommandIdle(ctx context.Context, sessionID string, timeoutSec int) (map[string]interface{}, error) {
+	waitDeadline := time.Duration(timeoutSec) * time.Second
+	requestTimeout := pipeWorkerRequestTimeout()
+	if waitDeadline+5*time.Second > requestTimeout {
+		requestTimeout = waitDeadline + 5*time.Second
+	}
+	call, err := s.callPipeWorker(ctx, "session-wait-processing", sessionID, pipeWorkerRequest{
+		Tool:       "session",
+		Action:     "wait_processing",
+		RequestID:  newPipeRequestID(),
+		DeadlineMS: int(requestTimeout.Milliseconds()),
+		Payload:    map[string]interface{}{"timeout": timeoutSec},
+	}, requestTimeout)
+	data := call.Response.Data
+	if err != nil {
+		return data, fmt.Errorf("wait for GUI idle failed: %w", err)
+	}
+	if !call.Response.Success {
+		return data, fmt.Errorf("%s", firstNonEmpty(call.Response.Message, call.Response.ErrorCode, "SAP GUI did not become idle"))
+	}
+	if success, ok := data["success"].(bool); ok && !success {
+		return data, fmt.Errorf("%s", firstNonEmpty(stringFromMap(data, "message"), "SAP GUI did not become idle"))
+	}
+	return data, nil
 }
 
 func (s *Server) buildSendCommandPipeDispatchResponse(command string, dispatch commandDispatch, sessionID string, worker map[string]interface{}, workerData map[string]interface{}, dispatchErr error) (*mcp.CallToolResult, error) {
@@ -234,6 +325,11 @@ func (s *Server) buildSendCommandPipeDispatchResponse(command string, dispatch c
 		"session_id":          canonicalSessionIDInput(sessionID),
 		"dispatch_method":     "pipe_worker",
 		"debug_safe_dispatch": true,
+		"dispatch_accepted":   false,
+		"business_success":    false,
+		"pending":             false,
+		"retry_safe":          true,
+		"operation_state":     "dispatch_failed",
 		"worker":              worker,
 		"worker_response":     workerData,
 		"message":             "SAP command could not be dispatched",
@@ -248,6 +344,12 @@ func (s *Server) buildSendCommandPipeDispatchResponse(command string, dispatch c
 		}
 	}
 	promotePipeWorkerStableResultFields(result, workerData)
+	if pipeWorkerBoolField(result, "action_result_unknown") {
+		result["pending"] = true
+		result["retry_safe"] = false
+		result["business_success"] = false
+		result["operation_state"] = "pending"
+	}
 	return JSONResponse(result)
 }
 
@@ -826,6 +928,10 @@ func detectSendCommandFailure(result map[string]interface{}, dispatchErr error) 
 		}
 	}
 
+	if postAction := sendCommandPostActionFailure(result); postAction != nil {
+		return postAction
+	}
+
 	if modal := sendCommandModalFailure(result); modal != nil {
 		return modal
 	}
@@ -844,6 +950,70 @@ func detectSendCommandFailure(result map[string]interface{}, dispatchErr error) 
 		}
 	}
 	return nil
+}
+
+func sendCommandPostActionFailure(result map[string]interface{}) map[string]interface{} {
+	state := strings.TrimSpace(stringFromMap(result, "post_action_state"))
+	errors, _ := result["post_action_errors"].([]map[string]interface{})
+	if state == "" || state == "available" {
+		if len(errors) == 0 {
+			return nil
+		}
+	}
+	text := "post-action GUI state could not be verified"
+	if len(errors) > 0 {
+		text = firstNonEmpty(stringFromMap(errors[0], "message"), stringFromMap(errors[0], "error_code"), text)
+	}
+	return map[string]interface{}{
+		"type":   "post_action_unavailable",
+		"reason": "post_action_unavailable",
+		"source": "post_action",
+		"text":   text,
+	}
+}
+
+// finalizeSendCommandResult is the single verdict point for send_command. A
+// dispatch acknowledgement is not a business success: any queued, busy,
+// unreadable or unknown post-dispatch state fails closed and is not retry-safe.
+func finalizeSendCommandResult(result map[string]interface{}, dispatchErr error) {
+	if result == nil {
+		return
+	}
+	result["dispatch_accepted"] = dispatchErr == nil
+	result["business_success"] = false
+	result["pending"] = false
+	result["retry_safe"] = false
+
+	failure := detectSendCommandFailure(result, dispatchErr)
+	if failure == nil {
+		result["success"] = true
+		result["business_success"] = true
+		result["operation_state"] = "completed"
+		result["message"] = "SAP command completed"
+		return
+	}
+
+	result["success"] = false
+	result["failure"] = failure
+	result["message"] = sendCommandFailureMessage(failure)
+	switch failure["type"] {
+	case "dispatch_error":
+		result["dispatch_accepted"] = false
+		result["retry_safe"] = true
+		result["operation_state"] = "dispatch_failed"
+	case "post_action_unavailable":
+		result["pending"] = true
+		result["retry_safe"] = false
+		result["action_result_unknown"] = true
+		result["operation_state"] = "pending"
+	case "modal_popup":
+		result["pending"] = true
+		result["retry_safe"] = false
+		result["operation_state"] = "blocked"
+	default:
+		result["retry_safe"] = false
+		result["operation_state"] = "failed"
+	}
 }
 
 func sendCommandModalFailure(result map[string]interface{}) map[string]interface{} {
@@ -917,6 +1087,8 @@ func sendCommandFailureMessage(failure map[string]interface{}) string {
 		return "SAP command blocked by popup"
 	case "dispatch_error":
 		return "SAP command could not be dispatched"
+	case "post_action_unavailable":
+		return "SAP command result is pending or unverifiable"
 	default:
 		return "SAP command blocked"
 	}

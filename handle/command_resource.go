@@ -160,7 +160,7 @@ func CommandResourceHandler(ctx context.Context, request mcp.ReadResourceRequest
 
 	data := map[string]interface{}{
 		"description":    "SAP GUI 命令 - 将这些命令与 send_command 工具一起使用",
-		"usage":          "调用 send_command 并将 'command' 参数设置为此列表中的任何 'Command' 值。对于事务，追加事务代码（例如 '/nva01', '/ose16n'）",
+		"usage":          "调用 send_command 并将 'command' 参数设置为此列表中的任何 'Command' 值。对于事务，追加事务代码（例如 '/nva01', '/ose16n'）。/n...、/i、/$... 会丢弃未保存数据或重置共享状态，必须显式传 confirm=true，否则默认拒绝。",
 		"total_commands": len(commands),
 		"categories":     categories,
 		"commands":       commands,

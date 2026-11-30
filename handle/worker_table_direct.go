@@ -271,38 +271,47 @@ func tableDispatchDirect(req pipeWorkerRequest, elementID, action string, payloa
 			return nil, fmt.Errorf("%s is not a supported table control type: type=%s effective_type=%s", elementID, typ, effectiveType)
 		}
 	case "write":
-		row, ok := intPayload(payload, "row_index")
-		if !ok {
-			return nil, fmt.Errorf("row_index is required for table write")
+		spec, specErr := parseTableWriteSpec(payload)
+		if specErr != nil {
+			data["success"] = false
+			data["error_code"] = "invalid_write_argument"
+			data["business_success"] = false
+			data["pending"] = false
+			data["retry_safe"] = true
+			return data, specErr
+		}
+		data["row_index"] = spec.row
+		if spec.hasColIndex {
+			data["col_index"] = spec.colIndex
+		}
+		if spec.column != "" {
+			data["column"] = spec.column
+		}
+		if spec.hasChecked {
+			data["checked"] = spec.checked
+		} else {
+			data["value"] = spec.value
 		}
 		if isGridViewType(typ, effectiveType) {
 			gridView := sapgui.CreateComponent(component, "GuiGridView").(*sapgui.GuiGridView)
-			column := stringPayload(payload, "column")
-			if column == "" {
-				return nil, fmt.Errorf("column is required for GridView table write")
+			writeData, writeErr := writeGridViewCell(gridView, elementID, spec)
+			for key, value := range writeData {
+				data[key] = value
 			}
-			if _, hasChecked := payload["checked"]; hasChecked {
-				checked, checkedOK := boolPayload(payload, "checked")
-				if !checkedOK {
-					return nil, fmt.Errorf("checked is invalid for GridView table write")
-				}
-				err = gridView.ModifyCheckBox(row, column, checked)
-			} else {
-				value := rawStringPayload(payload, "value")
-				err = gridView.ModifyCell(row, column, value)
+			if writeErr != nil {
+				return data, writeErr
 			}
+			return data, nil
 		} else if isTableControlType(typ, effectiveType) {
 			tableControl := sapgui.CreateComponent(component, "GuiTableControl").(*sapgui.GuiTableControl)
-			col, colOK := intPayload(payload, "col_index")
-			if !colOK {
-				return nil, fmt.Errorf("col_index is required for TableControl table write")
+			writeData, writeErr := writeTableControlCell(tableControl, elementID, spec)
+			for key, value := range writeData {
+				data[key] = value
 			}
-			hasValue, hasValueOK := boolPayload(payload, "has_value")
-			if !hasValueOK || !hasValue {
-				return nil, fmt.Errorf("value is required for TableControl table write")
+			if writeErr != nil {
+				return data, writeErr
 			}
-			value := rawStringPayload(payload, "value")
-			err = tableControl.SetCellValue(row, col, value)
+			return data, nil
 		} else {
 			return nil, fmt.Errorf("%s is not a supported table control type: type=%s effective_type=%s", elementID, typ, effectiveType)
 		}

@@ -3,6 +3,7 @@ package handle
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -90,31 +91,64 @@ func (s *Server) TableWriteHandler(ctx context.Context, request mcp.CallToolRequ
 	if err != nil {
 		return ErrorResponse("element_id is required: %v", err)
 	}
-	rowIndex, err := request.RequireInt("row_index")
-	if err != nil {
-		return ErrorResponse("row_index is required: %v", err)
-	}
 	args := request.GetArguments()
+	rowIndex, hasRow, err := tableIntegerField(args, "row_index")
+	if err != nil {
+		return ErrorResponse("%s", err)
+	}
+	if !hasRow {
+		return ErrorResponse("row_index is required")
+	}
+	if rowIndex < 0 {
+		return ErrorResponse("row_index must be non-negative, got %d", rowIndex)
+	}
+	colIndex, hasColIndex, err := tableIntegerField(args, "col_index")
+	if err != nil {
+		return ErrorResponse("%s", err)
+	}
+	if hasColIndex && colIndex < 0 {
+		return ErrorResponse("col_index must be non-negative, got %d", colIndex)
+	}
+	column := ""
+	if value, exists := args["column"]; exists && value != nil {
+		text, ok := value.(string)
+		if !ok {
+			return ErrorResponse("column must be a string")
+		}
+		column = strings.TrimSpace(text)
+	}
+
 	_, hasChecked := args["checked"]
 	_, hasValue := args["value"]
-	if !hasChecked {
-		if _, err := request.RequireString("value"); err != nil {
-			return ErrorResponse("value is required: %v", err)
-		}
+	if hasChecked && hasValue {
+		return ErrorResponse("provide either value or checked, not both")
+	}
+	if !hasChecked && !hasValue {
+		return ErrorResponse("value or checked is required")
 	}
 	payload := map[string]interface{}{
-		"row_index": int(rowIndex),
-		"has_value": hasValue,
-		"value":     rawStringPayload(args, "value"),
+		"row_index": rowIndex,
+		"has_value": false,
 	}
-	if column := request.GetString("column", ""); column != "" {
+	if column != "" {
 		payload["column"] = column
 	}
-	if colIndex, ok := intPayload(args, "col_index"); ok {
+	if hasColIndex {
 		payload["col_index"] = colIndex
 	}
 	if hasChecked {
-		payload["checked"] = request.GetBool("checked", false)
+		checked, ok := args["checked"].(bool)
+		if !ok {
+			return ErrorResponse("checked must be a boolean")
+		}
+		payload["checked"] = checked
+	} else {
+		cellValue, err := tableCellText(args["value"])
+		if err != nil {
+			return ErrorResponse("%s", err)
+		}
+		payload["has_value"] = true
+		payload["value"] = cellValue
 	}
 	return s.tablePipeDispatchResult(ctx, request, elementID, "write", "table_write", payload)
 }
@@ -148,12 +182,37 @@ func (s *Server) tablePipeDispatchResult(ctx context.Context, request mcp.CallTo
 		"message":             fmt.Sprintf("Table action '%s' dispatched through pipe worker", tableAction),
 		"next_step_hint":      "Read inspect_sap_gui view=tree, inspect_sap_gui view=statusbar, or table_read if the next SAP GUI state is needed.",
 	}
-	for _, key := range []string{"row_index", "col_index", "column", "checked"} {
+	for _, key := range []string{"row_index", "col_index", "column", "checked", "value"} {
 		if value, ok := payload[key]; ok {
 			result[key] = value
 		}
 	}
+	if tableAction == "write" {
+		for _, key := range tableWriteResponseFields {
+			if value, ok := call.Response.Data[key]; ok {
+				result[key] = value
+			}
+		}
+	}
 	return SuccessResponse(result)
+}
+
+var tableWriteResponseFields = []string{
+	"write_applied",
+	"dispatch_accepted",
+	"business_success",
+	"pending",
+	"verified",
+	"verification_state",
+	"retry_safe",
+	"action_result_unknown",
+	"operation_state",
+	"expected_value",
+	"actual_value",
+	"expected_checked",
+	"actual_checked",
+	"error_code",
+	"message",
 }
 
 func (s *Server) tablePipeReadRowsResult(ctx context.Context, request mcp.CallToolRequest, elementID string, startRow, maxRows int) (*mcp.CallToolResult, error) {
@@ -210,6 +269,11 @@ func tablePipeErrorResponse(actionName, elementID, sessionID, waitState, errorCo
 	extra := map[string]interface{}{}
 	if len(workerResponses) > 0 {
 		for _, key := range []string{"stage", "subtype", "type", "effective_type", "table_action"} {
+			if value, ok := workerResponses[0][key]; ok {
+				extra[key] = value
+			}
+		}
+		for _, key := range tableWriteResponseFields {
 			if value, ok := workerResponses[0][key]; ok {
 				extra[key] = value
 			}

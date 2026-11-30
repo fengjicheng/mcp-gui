@@ -44,10 +44,11 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 
 	// ==================== 5. send_command ====================
 	s.AddTool(mcp.NewTool("send_command",
-		mcp.WithDescription("Execute a SAP OKCode command. Bare transaction codes like `ST03` are auto-normalized to `/nST03`. By default returns a lightweight dispatch/window/status/transaction summary. Set get_gui_dom_tree=true only when you explicitly need the post-dispatch GUI DOM tree. If the command navigates to a selection screen, always check important_fields in the response to identify required fields before pressing Execute (F8) - required fields must be filled before execution."),
+		mcp.WithDescription("Execute a SAP OKCode command. Bare transaction codes like `ST03` are auto-normalized to `/nST03`. Destructive commands (`/n...`, `/i`, `/$...`) are rejected unless confirm=true. By default returns a lightweight dispatch/window/status/transaction summary. Set get_gui_dom_tree=true only when you explicitly need the post-dispatch GUI DOM tree. If the command navigates to a selection screen, always check important_fields in the response to identify required fields before pressing Execute (F8) - required fields must be filled before execution."),
 		mcp.WithString("command", mcp.Required(), mcp.Description("OKCode command string.")),
 		mcp.WithNumber("wait_time", mcp.DefaultNumber(1000), mcp.Description("Post-dispatch wait in ms. Default 1000, min 500.")),
-		mcp.WithNumber("busy_timeout", mcp.DefaultNumber(10), mcp.Description("Seconds to wait for GUI idle. Default 10.")),
+		mcp.WithNumber("busy_timeout", mcp.DefaultNumber(10), mcp.Description("Seconds to wait for GUI idle after dispatch. Default 10; failure is reported, never treated as success.")),
+		mcp.WithBoolean("confirm", mcp.DefaultBool(false), mcp.Description("Explicitly authorize destructive commands (`/n...`, `/i`, `/$...`) that can discard unsaved work or reset shared state. Default false.")),
 		mcp.WithBoolean("get_gui_dom_tree", mcp.DefaultBool(false), mcp.Description("Include post-dispatch GUI DOM tree. Default false.")),
 		mcp.WithBoolean("get_title", mcp.DefaultBool(true), mcp.Description("Include window title. Default true.")),
 		mcp.WithString("window_id", mcp.Description("Optional target window id for post-command inspection.")),
@@ -101,7 +102,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 
 	// ==================== 11. text ====================
 	s.AddTool(mcp.NewTool("text",
-		mcp.WithDescription("Read or write single-value text fields (GuiTextField, GuiCTextField, GuiPasswordField, GuiLabel). action=`get` reads the value. action=`set` only writes the Text property; it does not send Enter, execute an OKCode, or read the value back for verification. action=`press_f4_help` opens F4 search help for GuiCTextField."),
+		mcp.WithDescription("Read or write single-value text fields (GuiTextField, GuiCTextField, GuiPasswordField, GuiOkCodeField). action=`get` reads the value. action=`set` accepts only writable text component types, writes the Text property, reads it back and fails when the value cannot be verified. It does not send Enter or execute an OKCode. action=`press_f4_help` opens F4 search help for GuiCTextField."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Text element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("get", "set", "press_f4_help"), mcp.Description("`get`, `set`, or `press_f4_help`.")),
 		mcp.WithString("value", mcp.Description("Text value to set (required for action=set).")),
@@ -213,12 +214,12 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 
 	// ==================== 26. table_write ====================
 	s.AddTool(mcp.NewTool("table_write",
-		mcp.WithDescription("Write a value to a table cell. Supports both GuiGridView (by column name) and GuiTableControl (by col_index). For GridView checkboxes, use `checked` param instead of `value`."),
+		mcp.WithDescription("Write a value to a table cell. Supports both GuiGridView (by column name) and GuiTableControl (by col_index). For GridView checkboxes, use `checked` param instead of `value`. row_index and col_index must be whole numbers inside the current table bounds; numeric values keep their decimals. The cell is read back and success=false when the target cell is read-only or the readback cannot be verified."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Table element id.")),
-		mcp.WithNumber("row_index", mcp.Required(), mcp.Description("Zero-based row index.")),
+		mcp.WithNumber("row_index", mcp.Required(), mcp.Description("Zero-based row index; must be a non-negative whole number within the current row count.")),
 		mcp.WithString("column", mcp.Description("Column name (for GridView).")),
-		mcp.WithNumber("col_index", mcp.Description("Column index (for TableControl).")),
-		mcp.WithString("value", mcp.Description("Cell value to set.")),
+		mcp.WithNumber("col_index", mcp.Description("Zero-based column index (for TableControl); must be a whole number within the current column count.")),
+		mcp.WithAny("value", mcp.Description("Cell value to set: string or JSON number. Numeric values are converted without truncating decimals.")),
 		mcp.WithBoolean("checked", mcp.Description("Checkbox state (for GridView checkbox columns).")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TableWriteHandler)
 

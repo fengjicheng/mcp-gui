@@ -3,7 +3,6 @@ package handle
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -28,21 +27,35 @@ func (s *Server) PressButtonHandler(ctx context.Context, request mcp.CallToolReq
 		if !skipCheck {
 			missingFields, err := s.checkRequiredFields(ctx, mainRef)
 			if err != nil {
-				// Validation check failed, but we'll allow the button press with a warning
-				slog.Warn("Required field check failed, allowing button press",
-					"session_id", mainRef,
-					"error", err,
-				)
+				result := map[string]interface{}{
+					"success":           false,
+					"pressed":           false,
+					"valid":             false,
+					"dispatch_accepted": false,
+					"business_success":  false,
+					"pending":           false,
+					"retry_safe":        true,
+					"operation_state":   "failed",
+					"error_code":        "required_fields_check_failed",
+					"message":           fmt.Sprintf("Cannot execute: required field validation failed: %v", err),
+					"element_id":        elementID,
+				}
+				return PressButtonResponse(result)
 			} else if len(missingFields) > 0 {
 				result := map[string]interface{}{
-					"success":        false,
-					"pressed":        false,
-					"valid":          false,
-					"message":        fmt.Sprintf("Cannot execute: %d required field(s) are not filled", len(missingFields)),
-					"can_bypass":     true,
-					"error_code":     "required_fields_missing",
-					"missing_fields": missingFields,
-					"bypass":         "Required field validation can be bypassed by setting skip_required_check: true in the request",
+					"success":           false,
+					"pressed":           false,
+					"valid":             false,
+					"dispatch_accepted": false,
+					"business_success":  false,
+					"pending":           false,
+					"retry_safe":        true,
+					"operation_state":   "failed",
+					"message":           fmt.Sprintf("Cannot execute: %d required field(s) are not filled", len(missingFields)),
+					"can_bypass":        true,
+					"error_code":        "required_fields_missing",
+					"missing_fields":    missingFields,
+					"bypass":            "Required field validation can be bypassed by setting skip_required_check: true in the request",
 				}
 				result["element_id"] = elementID
 				return PressButtonResponse(result)
@@ -101,7 +114,6 @@ func (s *Server) pressButtonPipeFastResult(ctx context.Context, mainRef, element
 		// If it's a success response from worker
 		if success, _ := structured["success"].(bool); success {
 			adapted := cloneStringInterfaceMap(structured)
-			adapted["pressed"] = true
 			adapted["element_id"] = elementID
 			if adapted["message"] == nil || adapted["message"] == "" {
 				adapted["message"] = "button pressed"

@@ -39,8 +39,8 @@ func (s *Server) preflightWorkerDispatch(ctx context.Context, role string, req p
 		blocked := pipeWorkerPreflightBlockedCall(role, req.SessionID, probeWaitState, probeErrorCode, message, state, extra)
 		return &blocked
 	}
-	if block := s.sessionManager.recordDispatchEvidenceBefore(req.SessionID, probeCall); block != nil {
-		go defaultPipeWorkerManager.terminalCloseSession(req.SessionID, "session_identity_mismatch", errors.New(block.Message))
+	if block := s.sessionManager.recordDispatchEvidenceBefore(req.SessionID, req, probeCall); block != nil {
+		defaultPipeWorkerManager.terminalCloseSession(req.SessionID, time.Now(), probeCall.PID, block.ErrorCode, errors.New(block.Message))
 		blocked := pipeWorkerPreflightBlockedCall(role, req.SessionID, block.WaitState, block.ErrorCode, block.Message, block.State, nil)
 		return &blocked
 	}
@@ -126,7 +126,7 @@ func (v *workerDispatchBusyVerification) start() {
 		select {
 		case <-v.finalDone:
 		case <-timer.C:
-			if v.worker.markForegroundTimedOut(v.successor.entry) {
+			if v.worker.retireForegroundTimeout(v.successor.entry, context.DeadlineExceeded) {
 				v.server.sessionManager.markWorkerBusyVerificationForegroundTimeout(v.request.SessionID, "dispatch-final-busy-verification", v.request.RequestID, v.generation)
 			}
 		}

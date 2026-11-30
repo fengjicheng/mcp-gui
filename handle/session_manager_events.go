@@ -118,7 +118,7 @@ func operationEvidence(data map[string]interface{}) map[string]interface{} {
 	return evidence
 }
 
-func (m *sessionManager) recordDispatchEvidenceBefore(sessionID string, call pipeWorkerCallResult) *sessionDispatchBlock {
+func (m *sessionManager) recordDispatchEvidenceBefore(sessionID string, req pipeWorkerRequest, call pipeWorkerCallResult) *sessionDispatchBlock {
 	sessionID = canonicalSessionIDInput(sessionID)
 	evidence := operationEvidence(call.Response.Data)
 	m.mu.Lock()
@@ -128,6 +128,8 @@ func (m *sessionManager) recordDispatchEvidenceBefore(sessionID string, call pip
 		return &sessionDispatchBlock{SessionID: sessionID, WaitState: "session_busy", ErrorCode: "session_busy", Message: "Session dispatch reservation changed before Busy evidence was recorded."}
 	}
 	if len(evidence) == 0 || eventMapString(evidence, "system_session_id") == "" || eventMapInt64(evidence, "session_number") <= 0 {
+		m.rejectDispatchEvidenceLocked(state, req)
+		state.setExecutionStateLocked(executionStateCompleted)
 		state.IdentityVerified = false
 		state.ReadinessProbeRequired = true
 		state.BusyKnown = false
@@ -153,6 +155,7 @@ func (m *sessionManager) recordDispatchEvidenceBefore(sessionID string, call pip
 	}
 
 	hadPending := state.Pending != nil
+	m.rejectDispatchEvidenceLocked(state, req)
 
 	// Log identity mismatch with full context
 	slog.Error("session identity mismatch detected",
@@ -164,8 +167,6 @@ func (m *sessionManager) recordDispatchEvidenceBefore(sessionID string, call pip
 		"had_pending", hadPending,
 		"lifecycle_epoch", state.LifecycleEpoch)
 
-	state.Pending = nil
-	state.setTransportStateLocked(transportStateIdle)
 	if hadPending {
 		state.setExecutionStateLocked(executionStateDispatchedUnknown)
 		slog.Warn("identity mismatch cleared pending request, state now dispatched_unknown", "session_id", sessionID)
@@ -186,4 +187,11 @@ func (m *sessionManager) recordDispatchEvidenceBefore(sessionID string, call pip
 		Message:   "Session locator resolved to a different SAP identity; the worker binding was invalidated before business dispatch.",
 		State:     state.snapshotLocked(time.Now()),
 	}
+}
+
+func (m *sessionManager) rejectDispatchEvidenceLocked(state *sessionRuntimeState, req pipeWorkerRequest) {
+	state.Pending = nil
+	state.setTransportStateLocked(transportStateIdle)
+	m.cancelDebuggerHandoffExpectationLocked(req)
+	m.finishTransitionLocked(req, transitionStateDispatchFailed, "")
 }

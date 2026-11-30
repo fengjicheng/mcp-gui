@@ -346,22 +346,13 @@ func (w *managedPipeWorker) callWithFinalCallback(ctx context.Context, req pipeW
 			} else if terminal {
 				debuggerHandoff = nil
 			}
-			if !w.markForegroundTimedOut(entry) {
+			if !w.retireForegroundTimeout(entry, ctx.Err()) {
 				result = <-entry.result
 				result, err = w.logCallResult(req, result, entry.finalErr)
 				if handoff, _ := pollDebuggerHandoff(debuggerHandoff); handoff != nil {
 					return result, nil, true, handoff
 				}
 				return result, err, true, nil
-			}
-			select {
-			case result = <-entry.result:
-				result, err = w.logCallResult(req, result, entry.finalErr)
-				if handoff, _ := pollDebuggerHandoff(debuggerHandoff); handoff != nil {
-					return result, nil, true, handoff
-				}
-				return result, err, true, nil
-			default:
 			}
 			if handoff, _ := pollDebuggerHandoff(debuggerHandoff); handoff != nil {
 				return result, nil, true, handoff

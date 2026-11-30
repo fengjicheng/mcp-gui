@@ -83,7 +83,6 @@ func RunPipeWorker(args []string) int {
 	eventPipeName := fs.String(strings.TrimPrefix(pipeWorkerEventPipeArg, "--"), "", "event named pipe path")
 	role := fs.String("worker-role", "", "worker role")
 	sessionID := fs.String("session-id", "", "SAP GUI session id")
-	token := fs.String("auth-token", "", "worker auth token")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -92,8 +91,9 @@ func RunPipeWorker(args []string) int {
 		fmt.Fprintln(os.Stderr, "command-pipe-name and event-pipe-name are required")
 		return 2
 	}
-	if strings.TrimSpace(*token) == "" {
-		fmt.Fprintln(os.Stderr, "auth-token is required")
+	token := strings.TrimSpace(os.Getenv(pipeWorkerAuthTokenEnv))
+	if token == "" {
+		fmt.Fprintln(os.Stderr, pipeWorkerAuthTokenEnv+" is required")
 		return 2
 	}
 	setupPipeWorkerLogger(strings.TrimSpace(*role))
@@ -142,7 +142,7 @@ func RunPipeWorker(args []string) int {
 		Version:   pipeWorkerVersion,
 		Kind:      "handshake",
 		Success:   true,
-		AuthToken: strings.TrimSpace(*token),
+		AuthToken: token,
 		Message:   "pipe worker ready",
 		Worker:    info,
 		StartedAt: startedAt.Format(time.RFC3339Nano),
@@ -199,6 +199,17 @@ func RunPipeWorker(args []string) int {
 				Worker:    info,
 				WaitState: "invalid_request",
 				ErrorCode: "write_policy_mismatch",
+				Message:   err.Error(),
+				Data:      map[string]interface{}{},
+			}
+		} else if err := enforceReadOnlyPipeRequest(req); err != nil {
+			resp = pipeWorkerResponse{
+				Version:   pipeWorkerVersion,
+				RequestID: req.RequestID,
+				Success:   false,
+				Worker:    info,
+				WaitState: "blocked",
+				ErrorCode: "read_only_policy_rejected",
 				Message:   err.Error(),
 				Data:      map[string]interface{}{},
 			}
@@ -772,6 +783,9 @@ func (m *pipeWorkerManager) CallWorker(ctx context.Context, sessionID string, re
 
 	// Derive mutation policy directly from the tool and action.
 	req.IsWriteOp = writeOpPolicy("", req)
+	if err := enforceReadOnlyPipeRequest(req); err != nil {
+		return pipeWorkerCallResult{}, err
+	}
 
 	worker, err := m.StartWorker(ctx, req.SessionID)
 	if err != nil {
@@ -867,7 +881,10 @@ func (m *pipeWorkerManager) terminalCloseSession(sessionID string, occurredAt ti
 func startManagedPipeWorkerProcess(ctx context.Context, sessionID string) (*managedPipeWorker, error) {
 	commandPipeName := newPipeName(sessionID)
 	eventPipeName := newPipeName(sessionID)
-	token := newPipeToken()
+	token, err := newPipeToken()
+	if err != nil {
+		return nil, fmt.Errorf("generate pipe worker auth token: %w", err)
+	}
 	commandFile, commandHandle, err := createNamedPipeServer(commandPipeName, windows.PIPE_ACCESS_OUTBOUND)
 	if err != nil {
 		return nil, err
@@ -888,17 +905,9 @@ func startManagedPipeWorkerProcess(ctx context.Context, sessionID string) (*mana
 	if sessionID == watcherSessionKey {
 		workerRole = watcherRole
 	}
-	args := []string{
-		pipeWorkerArg,
-		pipeWorkerCommandPipeArg, commandPipeName,
-		pipeWorkerEventPipeArg, eventPipeName,
-		"--auth-token", token,
-		"--worker-role", workerRole,
-	}
-	if sessionID != "" {
-		args = append(args, "--session-id", sessionID)
-	}
+	args := pipeWorkerArgs(commandPipeName, eventPipeName, workerRole, sessionID)
 	cmd := exec.Command(exe, args...)
+	cmd.Env = pipeWorkerEnvironment(token)
 	output := &syncBuffer{}
 	cmd.Stdout = output
 	cmd.Stderr = output
@@ -2263,19 +2272,51 @@ func loadRuntimeConfig() (*config.Config, error) {
 }
 
 func newPipeName(role string) string {
-	return `\\.\pipe\sap-gui-mcp-` + fmt.Sprint(os.Getpid()) + "-" + sanitizePipeNamePart(role) + "-" + newPipeToken()
+	return `\\.\pipe\sap-gui-mcp-` + fmt.Sprint(os.Getpid()) + "-" + sanitizePipeNamePart(role) + "-" + mustNewPipeToken()
 }
 
 func newPipeRequestID() string {
-	return time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + newPipeToken()
+	return time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + mustNewPipeToken()
 }
 
-func newPipeToken() string {
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+func newPipeToken() (string, error) {
+	var b [32]byte
+	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
+		return "", fmt.Errorf("generate secure random token: %w", err)
 	}
-	return hex.EncodeToString(b[:])
+	return hex.EncodeToString(b[:]), nil
+}
+
+func mustNewPipeToken() string {
+	token, err := newPipeToken()
+	if err != nil {
+		panic(err)
+	}
+	return token
+}
+
+func pipeWorkerArgs(commandPipeName, eventPipeName, role, sessionID string) []string {
+	args := []string{
+		pipeWorkerArg,
+		pipeWorkerCommandPipeArg, commandPipeName,
+		pipeWorkerEventPipeArg, eventPipeName,
+		"--worker-role", role,
+	}
+	if sessionID != "" {
+		args = append(args, "--session-id", sessionID)
+	}
+	return args
+}
+
+func pipeWorkerEnvironment(token string) []string {
+	prefix := pipeWorkerAuthTokenEnv + "="
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, item := range os.Environ() {
+		if !strings.HasPrefix(item, prefix) {
+			env = append(env, item)
+		}
+	}
+	return append(env, prefix+token)
 }
 
 func sanitizePipeNamePart(value string) string {

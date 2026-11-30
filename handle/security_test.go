@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"sap-gui-mcp/config"
+
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -84,6 +86,35 @@ func TestDialogsAlwaysRequireUserAction(t *testing.T) {
 	} {
 		if got := dialogAutomationAction(title); got != "user_action_required" {
 			t.Errorf("dialog %q action = %q, want user_action_required", title, got)
+		}
+	}
+}
+
+func TestValidateConfiguredPipeLogin(t *testing.T) {
+	system := &config.SapSystem{SID: "R1E", ConnName: "R1E", Mandt: "800", User: "basis"}
+	payload := map[string]interface{}{
+		"system":       "R1E",
+		"conn_str":     "R1E",
+		"client":       "800",
+		"user":         "basis",
+		"using_config": true,
+	}
+	if err := validateConfiguredPipeLogin(pipeWorkerRequest{Payload: payload}, system); err != nil {
+		t.Fatalf("configured login rejected: %v", err)
+	}
+	for _, mutate := range []func(map[string]interface{}){
+		func(m map[string]interface{}) { m["using_config"] = false },
+		func(m map[string]interface{}) { m["conn_str"] = "S4H" },
+		func(m map[string]interface{}) { m["client"] = "900" },
+		func(m map[string]interface{}) { m["user"] = "other" },
+	} {
+		copyPayload := make(map[string]interface{}, len(payload))
+		for key, value := range payload {
+			copyPayload[key] = value
+		}
+		mutate(copyPayload)
+		if err := validateConfiguredPipeLogin(pipeWorkerRequest{Payload: copyPayload}, system); err == nil {
+			t.Errorf("configured login accepted mismatched payload: %#v", copyPayload)
 		}
 	}
 }

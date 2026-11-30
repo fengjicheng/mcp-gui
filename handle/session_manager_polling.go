@@ -184,14 +184,16 @@ func (m *sessionManager) refreshRegistryFromWorkers(ctx context.Context, forceSc
 					"issue_count", len(scan.Diagnostics),
 					"issues", scan.Diagnostics)
 			}
-			for _, session := range scan.Sessions {
-				sessionID := firstStringField(session, "session_id")
-				if m.hasSessionRuntimeState(sessionID) {
-					m.registerSession(sessionID, "scanner_worker", nil)
-				} else if reservation, reserved := m.handleSessionObserved(sessionID, "scanner_worker"); reserved {
-					go executeDebuggerCandidateVerification(reservation)
+			if scan.Complete {
+				for _, session := range scan.Sessions {
+					sessionID := firstStringField(session, "session_id")
+					if m.hasSessionRuntimeState(sessionID) {
+						m.registerSession(sessionID, "scanner_worker", nil)
+					} else if reservation, reserved := m.handleSessionObserved(sessionID, "scanner_worker"); reserved {
+						go executeDebuggerCandidateVerification(reservation)
+					}
+					add(sessionID)
 				}
-				add(sessionID)
 			}
 		}
 	}

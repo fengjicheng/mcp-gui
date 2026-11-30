@@ -12,6 +12,7 @@ const (
 	pipeWorkerArg            = "--sap-gui-pipe-worker"
 	pipeWorkerCommandPipeArg = "--command-pipe-name"
 	pipeWorkerEventPipeArg   = "--event-pipe-name"
+	pipeWorkerAuthTokenEnv   = "SAP_GUI_MCP_PIPE_AUTH_TOKEN"
 	pipeWorkerVersion        = 3
 )
 

@@ -83,3 +83,40 @@ func isReadOnlyToolCallAllowed(name string, arguments map[string]interface{}) bo
 func dialogAutomationAction(_ string) string {
 	return "user_action_required"
 }
+
+// enforceReadOnlyPipeRequest is the worker-side authorization boundary. It
+// blocks direct pipe writes even when a caller bypasses the MCP middleware.
+func enforceReadOnlyPipeRequest(req pipeWorkerRequest) error {
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return fmt.Errorf("read-only authorization unavailable: %w", err)
+	}
+	if !cfg.IsReadOnly() || !writeOpPolicy("", req) {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Tool), "session") && strings.EqualFold(strings.TrimSpace(req.Action), "login") {
+		system, err := config.GetSapSystemBySID(stringPayload(req.Payload, "system"))
+		if err != nil {
+			return fmt.Errorf("read-only mode rejects unconfigured login target: %w", err)
+		}
+		return validateConfiguredPipeLogin(req, system)
+	}
+	return fmt.Errorf("read-only mode rejected worker action %s/%s", req.Tool, req.Action)
+}
+
+func validateConfiguredPipeLogin(req pipeWorkerRequest, system *config.SapSystem) error {
+	if system == nil {
+		return fmt.Errorf("configured login target is required")
+	}
+	usingConfig, ok := boolPayload(req.Payload, "using_config")
+	if !ok || !usingConfig {
+		return fmt.Errorf("read-only mode requires configured server-side login")
+	}
+	if stringPayload(req.Payload, "system") != system.SID ||
+		stringPayload(req.Payload, "conn_str") != system.ConnName ||
+		stringPayload(req.Payload, "client") != system.Mandt ||
+		stringPayload(req.Payload, "user") != system.User {
+		return fmt.Errorf("configured login identity does not match SAP system %s", system.SID)
+	}
+	return nil
+}

@@ -21,4 +21,3 @@ check: build vet test race
 
 clean:
 	rm -f sap-gui-mcp.exe
-

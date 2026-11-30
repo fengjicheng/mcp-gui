@@ -151,34 +151,14 @@ func popupPresent(session *sapgui.GuiSession) (bool, string) {
 	return true, title
 }
 
-// dismissLoginPopup 在 wnd[1] 弹窗中查找并点击确认按钮以关闭弹窗
-// 替代旧 dismissModalPopup 的盲发 Enter，改用按钮 Press 更可靠
+// dismissLoginPopup is retained for compatibility but never presses a button.
+// Unknown SAP GUI dialogs require explicit user action.
 func dismissLoginPopup(session *sapgui.GuiSession) error {
-	window, err := session.FindById("wnd[1]")
-	if err != nil {
-		return err
+	present, title := popupPresent(session)
+	if !present {
+		return nil
 	}
-	defer window.Release()
-
-	mainWindow := sapgui.NewGuiMainWindowFromComponent(window)
-	defer mainWindow.Release()
-
-	container := mainWindow.AsGuiContainer()
-	if container == nil {
-		return fmt.Errorf("无法转换为 GuiContainer")
-	}
-	defer container.Release()
-
-	comp, err := findComponentByTypeAndText(container, "GuiButton", loginPopupCandidates)
-	if err != nil {
-		return err
-	}
-	defer comp.Release()
-
-	button := sapgui.NewGuiButtonFromComponent(comp)
-	defer button.Release()
-
-	return button.Press()
+	return fmt.Errorf("user_action_required: SAP GUI modal %q must be handled by the user", title)
 }
 
 // ============================================================================
@@ -222,14 +202,10 @@ func handlePostLoginPopup(session *sapgui.GuiSession) error {
 		}
 
 		if !busy {
-			// 关闭 wnd[1] 弹窗（无弹窗或无法识别则忽略，连续弹窗由循环逐轮关闭）
-			_ = dismissLoginPopup(session)
-
-			// 再次检查是否还忙碌
-			busy, err = session.Busy()
-			if err == nil && !busy {
-				return nil // 登录完成
+			if present, title := popupPresent(session); present {
+				return fmt.Errorf("user_action_required: SAP GUI modal %q must be handled by the user", title)
 			}
+			return nil
 		}
 
 		time.Sleep(300 * time.Millisecond)
@@ -282,43 +258,9 @@ func handlePostLoginPopupWorker(req pipeWorkerRequest) (map[string]interface{}, 
 
 	data["window_id"] = "wnd[1]"
 	data["title"] = title
-	titleLower := strings.ToLower(title)
-
-	// 处理安全弹窗
-	if strings.Contains(titleLower, "sap gui") && (strings.Contains(titleLower, "security") || strings.Contains(titleLower, "安全")) {
-		if err := dismissLoginPopup(session); err == nil {
-			data["handled"] = true
-			data["popup_type"] = "security"
-			data["elapsed_ms"] = time.Since(start).Milliseconds()
-			return data, nil
-		}
-	}
-
-	// 处理多重登录弹窗（不依赖标题，直接尝试关闭）
-	if err := dismissLoginPopup(session); err == nil {
-		data["handled"] = true
-		data["popup_type"] = "multi_login"
-		data["elapsed_ms"] = time.Since(start).Milliseconds()
-		return data, nil
-	}
-
-	// 处理版权/信息弹窗
-	if strings.Contains(titleLower, "copyright") || strings.Contains(titleLower, "information") {
-		if err := dismissLoginPopup(session); err == nil {
-			data["handled"] = true
-			if strings.Contains(titleLower, "copyright") {
-				data["popup_type"] = "copyright"
-			} else {
-				data["popup_type"] = "information"
-			}
-			data["elapsed_ms"] = time.Since(start).Milliseconds()
-			return data, nil
-		}
-	}
-
-	data["message"] = "popup was not recognized"
+	data["message"] = "popup requires user action"
 	data["elapsed_ms"] = time.Since(start).Milliseconds()
-	return data, nil
+	return data, fmt.Errorf("user_action_required: SAP GUI modal %q must be handled by the user", title)
 }
 
 // submitLoginWorker Worker 侧登录提交函数（用于 pipe worker）
@@ -369,16 +311,14 @@ func submitLoginWorker(req pipeWorkerRequest, client, user, password, lang strin
 		case <-timeout:
 			return nil, fmt.Errorf("等待登录完成超时（30秒）")
 		case <-ticker.C:
-			// 先关闭弹窗（Copyright/多重登录等），避免遮挡登录完成判定
+			// Any modal requires explicit user action; never press a dialog
+			// button on the user's behalf.
 			if present, title := popupPresent(session); present {
-				if err := dismissLoginPopup(session); err != nil {
-					result["modal"] = map[string]interface{}{
-						"title":   title,
-						"handled": false,
-					}
-					return result, fmt.Errorf("登录被弹窗阻挡: %s", title)
+				result["modal"] = map[string]interface{}{
+					"title":   title,
+					"handled": false,
 				}
-				continue
+				return result, fmt.Errorf("user_action_required: login blocked by SAP GUI modal %q", title)
 			}
 			// 判定登录是否完成
 			if tx, done := loginCompleted(session); done {

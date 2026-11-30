@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sap-gui-mcp/config"
 	"sap-gui-mcp/sapgui"
 	"sap-gui-mcp/utils"
 	"strings"
@@ -452,6 +453,16 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 	fullPath := filepath.Join(directory, filename)
 	start := time.Now()
 
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return gridViewExportFailure("validate_export_path", "export_config_failed", nil, err)
+	}
+	validatedPath, err := validateExportPath(cfg.ExportRootDir, directory, filename)
+	if err != nil {
+		return gridViewExportFailure("validate_export_path", "export_path_rejected", nil, err)
+	}
+	fullPath = validatedPath
+
 	session, _, err := workerServerSession(req)
 	if err != nil {
 		return gridViewExportFailure("resolve_session", "export_session_resolve_failed", nil, fmt.Errorf("resolve session for grid export: %w", err))
@@ -539,13 +550,14 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 		"export_action_dispatched": true,
 	}
 	if info, err := os.Stat(fullPath); err == nil {
+		if info.ModTime().Before(start.Add(-2 * time.Second)) {
+			return gridViewExportFailure("verify_export_file", "export_file_stale", menuItems, fmt.Errorf("export destination was not updated: %s", fullPath))
+		}
 		data["status"] = "success"
 		data["file_size"] = info.Size()
 		data["message"] = fmt.Sprintf("Exported to: %s (%d bytes)", fullPath, info.Size())
 	} else {
-		data["status"] = "export_triggered"
-		data["message"] = fmt.Sprintf("Export triggered, file expected at: %s", fullPath)
-		data["note"] = "File not immediately available. It may appear after security dialog is dismissed or background processing completes."
+		return gridViewExportFailure("verify_export_file", "export_file_not_created", menuItems, fmt.Errorf("export completed without creating a new file: %s", fullPath))
 	}
 	slog.Info("Pipe worker dispatched grid view export",
 		"element_id", responseElementID(elementID),

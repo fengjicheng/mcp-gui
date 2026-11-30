@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"sap-gui-mcp/config"
+	"sap-gui-mcp/handle"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -31,17 +33,37 @@ type auditSpan struct {
 }
 
 type auditLogger struct {
-	enabled   bool
-	logger    *slog.Logger
-	resultDir string
-	spans     sync.Map
-	seq       atomic.Uint64
+	enabled        bool
+	includeContent bool
+	maxResultFiles int
+	maxResultAge   time.Duration
+	logger         *slog.Logger
+	resultDir      string
+	spans          sync.Map
+	seq            atomic.Uint64
 }
 
 func newAuditLogger(cfg *config.Config) (*auditLogger, error) {
-	logger := &auditLogger{enabled: cfg.AuditLogEnabled, resultDir: cfg.AuditResultDir}
+	logger := &auditLogger{
+		enabled:        cfg.AuditLogEnabled,
+		includeContent: cfg.AuditContentEnabled,
+		maxResultFiles: cfg.AuditResultMaxFiles,
+		maxResultAge:   time.Duration(cfg.AuditResultMaxAgeDays) * 24 * time.Hour,
+		resultDir:      cfg.AuditResultDir,
+	}
 	if !cfg.AuditLogEnabled {
 		return logger, nil
+	}
+	if err := config.EnsureWritableFile(cfg.AuditLogFile); err != nil {
+		return nil, err
+	}
+	if cfg.AuditContentEnabled && strings.TrimSpace(cfg.AuditResultDir) != "" {
+		if err := os.MkdirAll(cfg.AuditResultDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create audit result dir: %w", err)
+		}
+		if err := config.SecurePath(cfg.AuditResultDir, true); err != nil {
+			return nil, err
+		}
 	}
 
 	writer := &lumberjack.Logger{
@@ -264,46 +286,120 @@ func sessionIDFromContext(ctx context.Context) string {
 	return session.SessionID()
 }
 
-// sensitiveToolParams maps tool names to parameter names that must be redacted in audit logs.
-var sensitiveToolParams = map[string][]string{
-	"login_to_sap": {"password"},
+const auditRedactedValue = "***REDACTED***"
+
+var sensitiveAuditKeys = map[string]bool{
+	"password":      true,
+	"passwd":        true,
+	"pwd":           true,
+	"token":         true,
+	"authtoken":     true,
+	"authorization": true,
+	"secret":        true,
+	"apikey":        true,
+	"cookie":        true,
 }
 
-// redactPayloadForAudit returns a sanitized representation of the message for logging.
-// For CallToolRequest with sensitive parameters, it masks those values with "***REDACTED***".
+// redactPayloadForAudit sanitizes every supported MCP request shape before it
+// reaches a log sink. Redaction is recursive so nested metadata cannot bypass
+// the field-name policy.
 func redactPayloadForAudit(message any) any {
-	request, ok := message.(*mcp.CallToolRequest)
-	if !ok || request == nil {
-		return message
-	}
-
-	sensitiveKeys, hasSensitive := sensitiveToolParams[request.Params.Name]
-	if !hasSensitive || request.Params.Arguments == nil {
-		return message
-	}
-
-	args, ok := request.Params.Arguments.(map[string]any)
-	if !ok {
-		return message
-	}
-
-	redacted := make(map[string]any, len(args))
-	for k, v := range args {
-		redacted[k] = v
-	}
-	for _, key := range sensitiveKeys {
-		if _, exists := redacted[key]; exists {
-			redacted[key] = "***REDACTED***"
+	switch request := message.(type) {
+	case *mcp.CallToolRequest:
+		if request == nil {
+			return nil
 		}
+		args := redactAuditArguments(request.Params.Arguments)
+		if request.Params.Name == "text" && strings.EqualFold(fmt.Sprint(args["action"]), "set") && handle.IsPasswordElementID(fmt.Sprint(args["element_id"])) {
+			args["value"] = auditRedactedValue
+		}
+		return map[string]any{
+			"method": "tools/call",
+			"params": map[string]any{
+				"name":      request.Params.Name,
+				"arguments": args,
+			},
+		}
+	case *mcp.GetPromptRequest:
+		if request == nil {
+			return nil
+		}
+		return map[string]any{
+			"method": "prompts/get",
+			"params": map[string]any{
+				"name":      request.Params.Name,
+				"arguments": redactAuditArguments(request.Params.Arguments),
+			},
+		}
+	default:
+		return redactAuditValue(message)
 	}
+}
 
-	return map[string]any{
-		"method": "tools/call",
-		"params": map[string]any{
-			"name":      request.Params.Name,
-			"arguments": redacted,
-		},
+func redactAuditArguments(arguments any) map[string]any {
+	switch values := arguments.(type) {
+	case map[string]any:
+		return redactAuditMap(values)
+	case map[string]string:
+		converted := make(map[string]any, len(values))
+		for key, value := range values {
+			converted[key] = value
+		}
+		return redactAuditMap(converted)
+	case nil:
+		return map[string]any{}
+	default:
+		return map[string]any{"value": redactAuditValue(values)}
 	}
+}
+
+func redactAuditMap(values map[string]any) map[string]any {
+	if values == nil {
+		return map[string]any{}
+	}
+	redacted := make(map[string]any, len(values))
+	for key, value := range values {
+		if isSensitiveAuditKey(key) {
+			redacted[key] = auditRedactedValue
+			continue
+		}
+		redacted[key] = redactAuditValue(value)
+	}
+	return redacted
+}
+
+func redactAuditValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		return redactAuditMap(typed)
+	case map[string]string:
+		redacted := make(map[string]any, len(typed))
+		for key, item := range typed {
+			if isSensitiveAuditKey(key) {
+				redacted[key] = auditRedactedValue
+			} else {
+				redacted[key] = item
+			}
+		}
+		return redacted
+	case []any:
+		redacted := make([]any, len(typed))
+		for i, item := range typed {
+			redacted[i] = redactAuditValue(item)
+		}
+		return redacted
+	case []string:
+		redacted := make([]string, len(typed))
+		copy(redacted, typed)
+		return redacted
+	default:
+		return value
+	}
+}
+
+func isSensitiveAuditKey(key string) bool {
+	normalized := strings.NewReplacer("_", "", "-", "", " ", "").Replace(strings.ToLower(strings.TrimSpace(key)))
+	return sensitiveAuditKeys[normalized]
 }
 
 const auditMaxResultBytes = 4096
@@ -320,6 +416,12 @@ func (a *auditLogger) compactResultAttrs(span auditSpan, identifier string, resu
 	}
 
 	size := len(data)
+	if a == nil || !a.includeContent {
+		return []slog.Attr{
+			slog.Int("result_bytes", size),
+			slog.Bool("result_content_omitted", true),
+		}
+	}
 	if size <= auditMaxResultBytes {
 		return []slog.Attr{slog.Int("result_bytes", size), slog.Any("result", compactToolResultForAudit(toolResult))}
 	}
@@ -401,7 +503,7 @@ func (a *auditLogger) writeFullResult(span auditSpan, identifier string, result 
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(a.resultDir, 0o755); err != nil {
+	if err := os.MkdirAll(a.resultDir, 0o700); err != nil {
 		return "", err
 	}
 	fileName := auditResultFileName(span, identifier)
@@ -409,11 +511,22 @@ func (a *auditLogger) writeFullResult(span auditSpan, identifier string, result 
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return "", err
 	}
+	if err := config.SecurePath(path, false); err != nil {
+		return "", err
+	}
+	a.pruneAuditResults()
 	return path, nil
 }
 
 func marshalAuditResultFile(result *mcp.CallToolResult) ([]byte, error) {
-	payload := compactToolResultForAudit(result)
+	if result == nil {
+		return []byte("null\n"), nil
+	}
+	payload := map[string]interface{}{
+		"content":           result.Content,
+		"structuredContent": result.StructuredContent,
+		"isError":           result.IsError,
+	}
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
@@ -422,6 +535,44 @@ func marshalAuditResultFile(result *mcp.CallToolResult) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func (a *auditLogger) pruneAuditResults() {
+	if a == nil || strings.TrimSpace(a.resultDir) == "" {
+		return
+	}
+	entries, err := os.ReadDir(a.resultDir)
+	if err != nil {
+		return
+	}
+	type resultFile struct {
+		path    string
+		modTime time.Time
+	}
+	files := make([]resultFile, 0, len(entries))
+	cutoff := time.Now().Add(-a.maxResultAge)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		path := filepath.Join(a.resultDir, entry.Name())
+		if a.maxResultAge > 0 && info.ModTime().Before(cutoff) {
+			_ = os.Remove(path)
+			continue
+		}
+		files = append(files, resultFile{path: path, modTime: info.ModTime()})
+	}
+	if a.maxResultFiles <= 0 || len(files) <= a.maxResultFiles {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].modTime.Before(files[j].modTime) })
+	for _, file := range files[:len(files)-a.maxResultFiles] {
+		_ = os.Remove(file.path)
+	}
 }
 
 func auditResultFileName(span auditSpan, identifier string) string {

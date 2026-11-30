@@ -5,10 +5,44 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"sap-gui-mcp/config"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
+
+// validateExportPath confines exports to a configured root and refuses to
+// overwrite an existing file. It returns the validated absolute destination.
+func validateExportPath(root, directory, filename string) (string, error) {
+	root, err := filepath.Abs(strings.TrimSpace(root))
+	if err != nil {
+		return "", fmt.Errorf("resolve export root: %w", err)
+	}
+	filename = strings.TrimSpace(filename)
+	if filename == "" || filename == "." || filename == ".." || filepath.Base(filename) != filename || filepath.VolumeName(filename) != "" || strings.ContainsAny(filename, `/\\`) {
+		return "", fmt.Errorf("filename must be a plain file name without path separators")
+	}
+	if strings.TrimSpace(directory) == "" {
+		directory = root
+	}
+	directory, err = filepath.Abs(directory)
+	if err != nil {
+		return "", fmt.Errorf("resolve export directory: %w", err)
+	}
+	rel, err := filepath.Rel(root, directory)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("export directory is outside configured root %q", root)
+	}
+	fullPath := filepath.Join(directory, filename)
+	if _, err := os.Lstat(fullPath); err == nil {
+		return "", fmt.Errorf("export destination already exists: %s", fullPath)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("inspect export destination: %w", err)
+	}
+	return fullPath, nil
+}
 
 // GridViewExportHandler 导出 ALV GridView 数据到本地文件 (CSV/TXT)
 // 流程参考 SAP GUI Scripting: PressToolbarContextButton("&MB_EXPORT") -> SelectContextMenuItem("&PC") -> 保存对话框
@@ -22,12 +56,22 @@ func (s *Server) GridViewExportHandler(ctx context.Context, request mcp.CallTool
 		return ErrorResponse("%s", err)
 	}
 
-	directory := request.GetString("directory", os.TempDir())
-	filename := request.GetString("filename", fmt.Sprintf("export_%d.txt", time.Now().Unix()))
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return ErrorResponse("Failed to load export configuration: %v", err)
+	}
+	directory := request.GetString("directory", cfg.ExportRootDir)
+	filename := request.GetString("filename", fmt.Sprintf("export_%d.txt", time.Now().UnixNano()))
 	encoding := request.GetString("encoding", "4110")
 
-	if err := os.MkdirAll(directory, 0755); err != nil {
-		return ErrorResponse("Failed to create directory '%s': %v", directory, err)
+	fullPath, err := validateExportPath(cfg.ExportRootDir, directory, filename)
+	if err != nil {
+		return ErrorResponse("Invalid export destination: %v", err)
+	}
+	directory = filepath.Dir(fullPath)
+	filename = filepath.Base(fullPath)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return ErrorResponse("Failed to create export directory '%s': %v", directory, err)
 	}
 
 	return s.gridViewExportPipeResult(ctx, sessionID, elementID, directory, filename, encoding)
@@ -84,13 +128,12 @@ func gridViewExportPipeErrorResponse(elementID, sessionID, waitState, errorCode 
 	var recoveryHint string
 	var extra map[string]interface{}
 	if errorCode == "worker_timeout" || waitState == "background_operation_timeout" {
-		recoveryHint = "The export operation timed out, likely due to a security dialog awaiting user approval. Steps to recover: 1) Use inspect_sap_gui views=['windows'] to check for open modal dialogs (wnd[1]), 2) If a dialog exists, manually approve it in SAP GUI, 3) Retry the export, or 4) Contact your SAP administrator to disable security warnings for export operations."
+		recoveryHint = "The export operation timed out or requires manual intervention. Inspect SAP GUI for a modal dialog, handle it explicitly, then retry with a new filename. Automation never accepts security or overwrite dialogs."
 		extra = map[string]interface{}{
 			"troubleshooting": []string{
-				"Check for SAP GUI modal window: inspect_sap_gui views=['windows']",
-				"Manually approve any security dialog in SAP GUI",
-				"SAP Basis: Set profile parameter sapgui/user_scripting = TRUE (no warnings)",
-				"Retry export after clearing any dialogs",
+				"Use inspect_sap_gui views=['windows'] to inspect open modal dialogs.",
+				"Handle any security, overwrite, warning, or confirmation dialog explicitly in SAP GUI.",
+				"Retry export with a new filename after the dialog is resolved.",
 			},
 		}
 	} else {

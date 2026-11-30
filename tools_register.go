@@ -17,17 +17,15 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Open the SAP Logon pad. (1) Check whether SAP GUI is already running; (2) launch it if not; (3) optionally auto-login. Run `get_system_search` first to see available systems. For systems returned with Source='config', prefer this tool with auto_login=true and system=<Sid>; config passwords are used internally and are never exposed."),
 		mcp.WithNumber("launch_wait_seconds", mcp.DefaultNumber(30), mcp.Description("Seconds to wait after launch. Default: 30.")),
 		mcp.WithBoolean("auto_login", mcp.DefaultBool(true), mcp.Description("Whether to auto-login using config.yaml credentials. Default: true.")),
-		mcp.WithString("system", mcp.Description("System SID such as `PRD` or `DEV`. When omitted uses config.yaml default.")),
+		mcp.WithString("system", mcp.Description("Exact configured system SID. Required when auto_login=true; no default target is used.")),
+		mcp.WithBoolean("force", mcp.DefaultBool(false), mcp.Description("Open a new connection even if the same system already has a session.")),
 	), handleServer.OpenSapLogonPadHandler)
 
 	// ==================== 2. login_to_sap ====================
 	s.AddTool(mcp.NewTool("login_to_sap",
-		mcp.WithDescription("Manually log into a SAP system with credentials explicitly provided by the user. Do not use the masked Password='******' returned by get_system_search; for Source='config' systems use open_sap_logon_pad auto_login=true instead."),
-		mcp.WithString("system", mcp.Description("System SID. When omitted uses config.yaml default.")),
-		mcp.WithString("client", mcp.Required(), mcp.Description("SAP client number, e.g. `800`.")),
-		mcp.WithString("user", mcp.Required(), mcp.Description("SAP user name. MUST be provided by user or config - never guess.")),
-		mcp.WithString("password", mcp.Required(), mcp.Description("SAP password explicitly provided by the user. Masked values such as ****** are rejected.")),
-		mcp.WithString("language", mcp.DefaultString("EN"), mcp.Description("SAP language code. Default: `EN`.")),
+		mcp.WithDescription("Log into a configured SAP system. Credentials are resolved server-side from config.yaml or passwordEnv and never cross the MCP boundary. The SID must exactly match a configured system."),
+		mcp.WithString("system", mcp.Required(), mcp.Description("Exact configured SAP system SID.")),
+		mcp.WithString("language", mcp.Description("Optional SAP language override.")),
 	), handleServer.LoginToSapHandler)
 
 	// ==================== 3. sap_gui_get_session_info ====================

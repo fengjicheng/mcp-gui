@@ -15,7 +15,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	// ==================== 1. open_sap_logon_pad ====================
 	s.AddTool(mcp.NewTool("open_sap_logon_pad",
 		mcp.WithDescription("Open the SAP Logon pad. (1) Check whether SAP GUI is already running; (2) launch it if not; (3) optionally auto-login. Run `get_system_search` first to see available systems. For systems returned with Source='config', prefer this tool with auto_login=true and system=<Sid>; config passwords are used internally and are never exposed."),
-		mcp.WithNumber("launch_wait_seconds", mcp.DefaultNumber(30), mcp.Description("Seconds to wait after launch. Default: 30.")),
+		mcp.WithInteger("launch_wait_seconds", mcp.DefaultNumber(30), mcp.Description("Seconds to wait after launch. Default: 30.")),
 		mcp.WithBoolean("auto_login", mcp.DefaultBool(true), mcp.Description("Whether to auto-login using config.yaml credentials. Default: true.")),
 		mcp.WithString("system", mcp.Description("Exact configured system SID. Required when auto_login=true; no default target is used.")),
 		mcp.WithBoolean("force", mcp.DefaultBool(false), mcp.Description("Open a new connection even if the same system already has a session.")),
@@ -44,8 +44,8 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	s.AddTool(mcp.NewTool("send_command",
 		mcp.WithDescription("Execute a SAP OKCode command. Bare transaction codes like `ST03` are auto-normalized to `/nST03`. Destructive commands (`/n...`, `/i`, `/$...`) are rejected unless confirm=true. By default returns a lightweight dispatch/window/status/transaction summary. Set get_gui_dom_tree=true only when you explicitly need the post-dispatch GUI DOM tree. If the command navigates to a selection screen, always check important_fields in the response to identify required fields before pressing Execute (F8) - required fields must be filled before execution."),
 		mcp.WithString("command", mcp.Required(), mcp.Description("OKCode command string.")),
-		mcp.WithNumber("wait_time", mcp.DefaultNumber(1000), mcp.Description("Post-dispatch wait in ms. Default 1000, min 500.")),
-		mcp.WithNumber("busy_timeout", mcp.DefaultNumber(10), mcp.Description("Seconds to wait for GUI idle after dispatch. Default 10; failure is reported, never treated as success.")),
+		mcp.WithInteger("wait_time", mcp.DefaultNumber(1000), mcp.Description("Post-dispatch wait in ms. Default 1000, min 500.")),
+		mcp.WithInteger("busy_timeout", mcp.DefaultNumber(10), mcp.Description("Seconds to wait for GUI idle after dispatch. Default 10; failure is reported, never treated as success.")),
 		mcp.WithBoolean("confirm", mcp.DefaultBool(false), mcp.Description("Explicitly authorize destructive commands (`/n...`, `/i`, `/$...`) that can discard unsaved work or reset shared state. Default false.")),
 		mcp.WithBoolean("get_gui_dom_tree", mcp.DefaultBool(false), mcp.Description("Include post-dispatch GUI DOM tree. Default false.")),
 		mcp.WithBoolean("get_title", mcp.DefaultBool(true), mcp.Description("Include window title. Default true.")),
@@ -57,7 +57,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	s.AddTool(mcp.NewTool("sap_send_key",
 		mcp.WithDescription("Send a virtual key to the active SAP GUI window. Ordinary keys return a lightweight post-send status probe: statusbar, active window, transaction change, modal popup, and processing state; this does not include the full GUI DOM, so call inspect_sap_gui views=[tree] only when page details are needed. Pre-checks `IsVKeyAllowed` when the coordinator has a safe session. Shortcut aliases: BACK=F3, EXIT=Shift+F3, CANCEL=F12. Supported keys: ENTER, F1-F10, F12, BACK, EXIT, CANCEL, CTRL+S/C/V/Z, SHIFT+F1-F12, CTRL+F1-F12, PAGEUP, PAGEDOWN, CTRL+PAGEUP/PAGEDOWN."),
 		mcp.WithString("key", mcp.Required(), mcp.Description("Key name: ENTER, F1-F12, BACK, EXIT, CANCEL, CTRL+S, SHIFT+F1-F12, CTRL+F1-F12, PAGEUP, PAGEDOWN, etc.")),
-		mcp.WithNumber("wait_time", mcp.DefaultNumber(1000), mcp.Description("Post-send wait in ms. Default 1000, min 500.")),
+		mcp.WithInteger("wait_time", mcp.DefaultNumber(1000), mcp.Description("Post-send wait in ms. Default 1000, min 500.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1.")),
 	), handleServer.SendKeyHandler)
 
@@ -71,13 +71,13 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithObject("options", mcp.Description("Per-view options. screen: include_actions. tree: root/depth/filter/max_nodes/force_full_tree. statusbar: mode(message|pane|panes|wait_message), pane_index, message_type, timeout. element: element_id, raise_error. windows: mode(list|current).")),
 		mcp.WithString("root", mcp.Description("Tree root shortcut for view=tree.")),
 		mcp.WithString("element_id", mcp.Description("Element id shortcut for view=element.")),
-		mcp.WithNumber("depth", mcp.DefaultNumber(6), mcp.Description("Tree depth shortcut for view=tree. Default 6.")),
+		mcp.WithInteger("depth", mcp.DefaultNumber(6), mcp.Description("Tree depth shortcut for view=tree. Default 6.")),
 		mcp.WithString("filter", mcp.DefaultString("actionable"), mcp.Enum("all", "actionable"), mcp.Description("Tree filter shortcut for view=tree. Default actionable.")),
-		mcp.WithNumber("max_nodes", mcp.DefaultNumber(200), mcp.Description("Max DOM nodes returned for view=tree. Default 200.")),
+		mcp.WithInteger("max_nodes", mcp.DefaultNumber(200), mcp.Description("Max DOM nodes returned for view=tree. Default 200.")),
 		mcp.WithString("mode", mcp.Description("Shortcut mode for statusbar/windows/session. For statusbar: message, pane, panes, wait_message.")),
-		mcp.WithNumber("pane_index", mcp.Description("Statusbar pane index shortcut for mode=pane.")),
+		mcp.WithInteger("pane_index", mcp.Description("Statusbar pane index shortcut for mode=pane.")),
 		mcp.WithString("message_type", mcp.Description("Statusbar wait_message filter: S/E/W/I/A.")),
-		mcp.WithNumber("timeout", mcp.DefaultNumber(10), mcp.Description("Statusbar wait_message timeout in seconds. Default 10.")),
+		mcp.WithInteger("timeout", mcp.DefaultNumber(10), mcp.Description("Statusbar wait_message timeout in seconds. Default 10.")),
 		mcp.WithBoolean("force_full_tree", mcp.DefaultBool(false), mcp.Description("Deprecated and ignored; retained only for backward compatibility and has no effect.")),
 		mcp.WithBoolean("include_actions", mcp.DefaultBool(false), mcp.Description("For view=screen: include the full actions array. Default false; action_count remains in screen.stats.")),
 		mcp.WithBoolean("raise_error", mcp.DefaultBool(true), mcp.Description("For view=element: error when element_id is missing or not found. Default true.")),
@@ -104,7 +104,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Text element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("get", "set", "press_f4_help"), mcp.Description("`get`, `set`, or `press_f4_help`.")),
 		mcp.WithString("value", mcp.Description("Text value to set (required for action=set).")),
-		mcp.WithNumber("wait_time", mcp.DefaultNumber(300), mcp.Description("Post-set wait in ms. Default 300.")),
+		mcp.WithInteger("wait_time", mcp.DefaultNumber(300), mcp.Description("Post-set wait in ms. Default 300.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TextHandler)
 
 	// ==================== 12. element_cursor ====================
@@ -112,7 +112,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Manage element focus and caret position. action=`focus` sets focus, `set_caret` sets cursor position, `get_caret` reads cursor position."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("focus", "set_caret", "get_caret"), mcp.Description("`focus`, `set_caret`, or `get_caret`.")),
-		mcp.WithNumber("position", mcp.Description("Zero-based caret position (required for set_caret).")),
+		mcp.WithInteger("position", mcp.Description("Zero-based caret position (required for set_caret).")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.ElementCursorHandler)
 
 	// ==================== 13. checkbox ====================
@@ -141,10 +141,12 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 
 	// ==================== 16. press_button ====================
 	s.AddTool(mcp.NewTool("press_button",
-		mcp.WithDescription("Press a SAP GUI button. Use only with a concrete GuiButton element_id, not a container, user area, modal root, or shell wrapper. Ordinary buttons return a lightweight post-press status probe: statusbar, active window, transaction change, modal popup, and processing state; this does not include the full GUI DOM, so call inspect_sap_gui views=[tree] only when page details are needed. Pre-checks `Changeable`. When pressing Execute (F8) buttons on selection screens, the tool automatically validates that all required fields (required: true in important_fields) are filled. If required fields are missing, the tool returns error_code='required_fields_missing' with a list of missing fields and does not execute the action. Set skip_required_check: true to bypass this validation."),
+		mcp.WithDescription("Press a SAP GUI button. Every press requires a server-issued confirmation challenge: call once, review confirmation.session_id/system/element_id/action, then repeat the same call with confirm=true and confirmation_token. Use only with a concrete GuiButton element_id, not a container, user area, modal root, or shell wrapper. Ordinary buttons return a lightweight post-press status probe: statusbar, active window, transaction change, modal popup, and processing state; this does not include the full GUI DOM, so call inspect_sap_gui views=[tree] only when page details are needed. Pre-checks `Changeable`. When pressing Execute (F8) buttons on selection screens, the tool automatically validates that all required fields (required: true in important_fields) are filled. If required fields are missing, the tool returns error_code='required_fields_missing' with a list of missing fields and does not execute the action. Set skip_required_check: true to bypass this validation."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Button element id. Verify the current gui_dom_tree action tooltip/text; do not assume a button id from position alone.")),
-		mcp.WithNumber("wait_time", mcp.DefaultNumber(1500), mcp.Description("Post-press wait in ms. Default 1500, min 500.")),
+		mcp.WithInteger("wait_time", mcp.DefaultNumber(1500), mcp.Description("Post-press wait in ms. Default 1500, min 500.")),
 		mcp.WithBoolean("skip_required_check", mcp.DefaultBool(false), mcp.Description("Skip required field validation for Execute buttons. Default: false.")),
+		mcp.WithBoolean("confirm", mcp.Description("Confirm a dangerous button press. Requires the server-issued confirmation_token from the preceding confirmation_required response.")),
+		mcp.WithString("confirmation_token", mcp.Description("Single-use server-issued token bound to session/system/element/action. Repeat the same call with confirm=true after reviewing the challenge.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.PressButtonHandler)
 
 	// ==================== 17. select_menu ====================
@@ -164,7 +166,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	// ==================== 21. wait_for_processing ====================
 	s.AddTool(mcp.NewTool("wait_for_processing",
 		mcp.WithDescription("Block until SAP GUI is no longer busy. USE SPARINGLY: most action tools already wait internally."),
-		mcp.WithNumber("timeout", mcp.DefaultNumber(30), mcp.Description("Max seconds to wait. Default 30.")),
+		mcp.WithInteger("timeout", mcp.DefaultNumber(30), mcp.Description("Max seconds to wait. Default 30.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only.")),
 	), handleServer.WaitForProcessingHandler)
 
@@ -173,7 +175,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Unified scrollbar operations. Accepts GuiScrollbar (prefix `scr`), GuiTableControl (prefix `tbl`), or GuiUserArea elements. action: up/down/to_top/to_bottom/set_position/get_info."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Scrollbar, TableControl, or UserArea element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("up", "down", "to_top", "to_bottom", "set_position", "get_info"), mcp.Description("`up`, `down`, `to_top`, `to_bottom`, `set_position`, or `get_info`.")),
-		mcp.WithNumber("position", mcp.Description("Target position (required for action=set_position).")),
+		mcp.WithInteger("position", mcp.Description("Target position (required for action=set_position).")),
 		mcp.WithString("scroll_type", mcp.DefaultString("vertical"), mcp.Enum("vertical", "horizontal"), mcp.Description("`vertical` or `horizontal`. Default: vertical.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.ScrollbarHandler)
 
@@ -182,10 +184,10 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Window management. action: close/maximize/minimize/restore/resize/screenshot/get_info."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Window element id (prefix `wnd` or `shellcont`).")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("close", "maximize", "minimize", "restore", "resize", "screenshot", "get_info"), mcp.Description("`close`, `maximize`, `minimize`, `restore`, `resize`, `screenshot`, or `get_info`.")),
-		mcp.WithNumber("width", mcp.Description("Working pane width in chars (required for resize).")),
-		mcp.WithNumber("height", mcp.Description("Working pane height in chars (required for resize).")),
+		mcp.WithInteger("width", mcp.Description("Working pane width in chars (required for resize).")),
+		mcp.WithInteger("height", mcp.Description("Working pane height in chars (required for resize).")),
 		mcp.WithString("filename", mcp.Description("File path to save screenshot (required for screenshot). Supports .png/.bmp/.jpg.")),
-		mcp.WithNumber("image_type", mcp.Description("Image format for screenshot: 0=BMP, 1=JPG, 2=PNG (default), 3=GIF, 4=TIFF.")),
+		mcp.WithInteger("image_type", mcp.Description("Image format for screenshot: 0=BMP, 1=JPG, 2=PNG (default), 3=GIF, 4=TIFF.")),
 		mcp.WithBoolean("throw_on_fail", mcp.DefaultBool(false), mcp.Description("For resize: throw if window doesn't support resizing.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.WindowHandler)
 
@@ -194,18 +196,18 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Read data from tables (both GuiGridView ALV and GuiTableControl). action=`info` returns row/col count + visible range, `rows` reads one page and reports truncated/next_start_row, `cell` reads a single cell value, `cell_info` returns cell metadata. Dispatches automatically based on control type."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Table element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("info", "rows", "cell", "cell_info"), mcp.Description("`info`, `rows`, `cell`, or `cell_info`.")),
-		mcp.WithNumber("start_row", mcp.DefaultNumber(0), mcp.Description("Start row for action=rows. Default: 0.")),
-		mcp.WithNumber("max_rows", mcp.DefaultNumber(100), mcp.Description("Max rows for action=rows. Default: 100.")),
-		mcp.WithNumber("row_index", mcp.Description("Row index for action=cell.")),
+		mcp.WithInteger("start_row", mcp.DefaultNumber(0), mcp.Description("Start row for action=rows. Default: 0.")),
+		mcp.WithInteger("max_rows", mcp.DefaultNumber(100), mcp.Description("Max rows for action=rows. Default: 100.")),
+		mcp.WithInteger("row_index", mcp.Description("Row index for action=cell.")),
 		mcp.WithString("column", mcp.Description("Column name (GridView) for action=cell.")),
-		mcp.WithNumber("col_index", mcp.Description("Column index (TableControl) for action=cell.")),
+		mcp.WithInteger("col_index", mcp.Description("Column index (TableControl) for action=cell.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TableReadHandler)
 
 	// ==================== 25. table_select ====================
 	s.AddTool(mcp.NewTool("table_select",
 		mcp.WithDescription("Select a row in a table. Supports both GuiGridView (ALV) and GuiTableControl; dispatches based on control type."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Table element id.")),
-		mcp.WithNumber("row_index", mcp.Required(), mcp.Description("Zero-based row index.")),
+		mcp.WithInteger("row_index", mcp.Required(), mcp.Description("Zero-based row index.")),
 		mcp.WithString("mode", mcp.DefaultString("visible"), mcp.Enum("visible", "absolute"), mcp.Description("`visible` (default) or `absolute` (for TableControl getAbsoluteRow).")),
 		mcp.WithBoolean("selected", mcp.DefaultBool(true), mcp.Description("Whether to select or deselect. Default: true.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TableSelectHandler)
@@ -214,9 +216,9 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 	s.AddTool(mcp.NewTool("table_write",
 		mcp.WithDescription("Write a value to a table cell. Supports both GuiGridView (by column name) and GuiTableControl (by col_index). For GridView checkboxes, use `checked` param instead of `value`. row_index and col_index must be whole numbers inside the current table bounds; numeric values keep their decimals. The cell is read back and success=false when the target cell is read-only or the readback cannot be verified."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("Table element id.")),
-		mcp.WithNumber("row_index", mcp.Required(), mcp.Description("Zero-based row index; must be a non-negative whole number within the current row count.")),
+		mcp.WithInteger("row_index", mcp.Required(), mcp.Description("Zero-based row index; must be a non-negative whole number within the current row count.")),
 		mcp.WithString("column", mcp.Description("Column name (for GridView).")),
-		mcp.WithNumber("col_index", mcp.Description("Zero-based column index (for TableControl); must be a whole number within the current column count.")),
+		mcp.WithInteger("col_index", mcp.Description("Zero-based column index (for TableControl); must be a whole number within the current column count.")),
 		mcp.WithAny("value", mcp.Description("Cell value to set: string or JSON number. Numeric values are converted without truncating decimals.")),
 		mcp.WithBoolean("checked", mcp.Description("Checkbox state (for GridView checkbox columns).")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TableWriteHandler)
@@ -226,7 +228,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithDescription("Scroll a table (GuiGridView ALV). action: up/down/page_up/page_down/top/bottom/set/get. up/down/page_up/page_down scroll by one page (VisibleRowCount rows). For GuiTableControl scrolling, use the `scrollbar` tool with the table's element_id instead."),
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("ALV GuiGridView element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("up", "down", "page_up", "page_down", "top", "bottom", "set", "get"), mcp.Description("`up`, `down`, `page_up`, `page_down`, `top`, `bottom`, `set`, or `get`.")),
-		mcp.WithNumber("row_index", mcp.Description("Target first visible row (required for action=set).")),
+		mcp.WithInteger("row_index", mcp.Description("Target first visible row (required for action=set).")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TableScrollHandler)
 
 	// ==================== 28. grid_view ====================
@@ -235,12 +237,12 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("ALV GuiGridView element id.")),
 		mcp.WithString("operation", mcp.Required(), mcp.Enum("action", "selection", "toolbar", "export"), mcp.Description("`action`, `selection`, `toolbar`, or `export`.")),
 		mcp.WithString("action", mcp.Description("Action name for operation=action, operation=selection, or operation=toolbar. Not required for operation=export.")),
-		mcp.WithNumber("row_index", mcp.Description("Zero-based row index (for action click/double_click/press_button/is_hotspot, selection set_cell/set_cell_row).")),
+		mcp.WithInteger("row_index", mcp.Description("Zero-based row index (for action click/double_click/press_button/is_hotspot, selection set_cell/set_cell_row).")),
 		mcp.WithString("column", mcp.Description("Column name (for cell actions, column_header, selection column/set_cell, toolbar set_column_width/sort).")),
 		mcp.WithString("rows", mcp.Description("Comma-separated row indices/ranges, e.g. `1,2,4-8` (for selection set_rows/insert/delete/duplicate).")),
 		mcp.WithString("button_id", mcp.Description("Toolbar button id (for toolbar press/context/list_menu_items).")),
 		mcp.WithString("menu_item_id", mcp.Description("Menu item id (for toolbar select_menu).")),
-		mcp.WithNumber("width", mcp.Description("Column width in chars (for toolbar set_column_width).")),
+		mcp.WithInteger("width", mcp.Description("Column width in chars (for toolbar set_column_width).")),
 		mcp.WithString("directory", mcp.Description("Target directory for export. Default: OS temp directory.")),
 		mcp.WithString("filename", mcp.Description("Target export filename, e.g. `data.csv` or `report.txt`. Default: `export_<timestamp>.txt`.")),
 		mcp.WithString("encoding", mcp.DefaultString("4110"), mcp.Description("SAP export code page. `4110`=UTF-8, `1100`=ISO-8859-1, `1160`=Windows-1252. Default: `4110`.")),
@@ -257,7 +259,7 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("item_name", mcp.Description("Column/item name. Required for operation=item, read item_detail, and context_menu item/header.")),
 		mcp.WithBoolean("checked", mcp.Description("Checkbox state (required for operation=item action=checkbox).")),
 		mcp.WithString("path", mcp.Description("Tree path (required for operation=read action=find_by_path).")),
-		mcp.WithNumber("max_nodes", mcp.DefaultNumber(200), mcp.Description("Max nodes for operation=read action=nodes. Default: 200.")),
+		mcp.WithInteger("max_nodes", mcp.DefaultNumber(200), mcp.Description("Max nodes for operation=read action=nodes. Default: 200.")),
 		mcp.WithBoolean("include_items", mcp.DefaultBool(false), mcp.Description("Include item text for operation=read action=nodes.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TreeHandler)
 	// ==================== 30. context_menu_select ====================
@@ -274,8 +276,8 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("GuiTextedit element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("get", "set", "get_line", "set_part", "press_f4", "info"), mcp.Description("`get`, `set`, `get_line`, `set_part`, `press_f4`, or `info`.")),
 		mcp.WithString("value", mcp.Description("Text value (required for set/set_part).")),
-		mcp.WithNumber("line", mcp.Description("Line number (required for get_line).")),
-		mcp.WithNumber("part", mcp.Description("Unprotected text part index (for set_part). Default: 0.")),
+		mcp.WithInteger("line", mcp.Description("Line number (required for get_line).")),
+		mcp.WithInteger("part", mcp.Description("Unprotected text part index (for set_part). Default: 0.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.TexteditHandler)
 
 	// ==================== 32. calendar ====================
@@ -286,9 +288,9 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("date", mcp.Description("Date in YYYYMMDD format (for select_date).")),
 		mcp.WithString("from", mcp.Description("Range start date YYYYMMDD (for select_range).")),
 		mcp.WithString("to", mcp.Description("Range end date YYYYMMDD (for select_range).")),
-		mcp.WithNumber("month", mcp.Description("Month number 1-12 (for select_month).")),
-		mcp.WithNumber("week", mcp.Description("Week number (for select_week).")),
-		mcp.WithNumber("year", mcp.Description("Year (for select_month/select_week).")),
+		mcp.WithInteger("month", mcp.Description("Month number 1-12 (for select_month).")),
+		mcp.WithInteger("week", mcp.Description("Week number (for select_week).")),
+		mcp.WithInteger("year", mcp.Description("Year (for select_month/select_week).")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Explicit direct session alias such as con[0]/ses[1] or 0:1; raw GuiSession.Id and Info.SystemSessionId are for diagnostics only."))), handleServer.CalendarHandler)
 
 	// ==================== 33. abap_editor ====================
@@ -297,19 +299,19 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 		mcp.WithString("element_id", mcp.Required(), mcp.Description("GuiAbapEditor element id.")),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("get_text", "set_text", "get_line", "get_range", "outline", "apply_edits", "insert", "delete", "replace_line", "insert_line", "insert_after_line", "delete_line", "replace_range", "cursor", "info", "undo", "open_reference", "save", "execute", "check", "check_and_diagnose", "activate", "set_breakpoint", "remove_breakpoint", "is_breakpoint_set", "remove_all_breakpoints"), mcp.Description("`get_text`, `set_text`, `get_line`, `get_range`, `outline`, `apply_edits`, `insert`, `delete`, `replace_line`, `insert_line`, `insert_after_line`, `delete_line`, `replace_range`, `cursor`, `info`, `undo`, `open_reference`, `save`, `execute`, `check`, `check_and_diagnose`, `activate`, `set_breakpoint`, `remove_breakpoint`, `is_breakpoint_set`, or `remove_all_breakpoints`.")),
 		mcp.WithString("value", mcp.Description("Text value (for set_text/insert/replace_line/insert_line/insert_after_line/replace_range).")),
-		mcp.WithNumber("line", mcp.Description("1-based line number (for get_line/edit/cursor/breakpoint actions).")),
-		mcp.WithNumber("col", mcp.Description("0-based column number (for insert/delete/cursor).")),
-		mcp.WithNumber("length", mcp.Description("Number of characters to delete on one line (for delete).")),
-		mcp.WithNumber("end_line", mcp.Description("End line for range delete or replace_range.")),
-		mcp.WithNumber("end_col", mcp.Description("End column for low-level range delete.")),
+		mcp.WithInteger("line", mcp.Description("1-based line number (for get_line/edit/cursor/breakpoint actions).")),
+		mcp.WithInteger("col", mcp.Description("0-based column number (for insert/delete/cursor).")),
+		mcp.WithInteger("length", mcp.Description("Number of characters to delete on one line (for delete).")),
+		mcp.WithInteger("end_line", mcp.Description("End line for range delete or replace_range.")),
+		mcp.WithInteger("end_col", mcp.Description("End column for low-level range delete.")),
 		mcp.WithArray("edits", mcp.Description("For action=apply_edits. Array of edit objects. Supported ops: replace_range, insert_before_line, insert_after_line, delete_range, replace_block, insert_before_block, insert_after_block. Block target_kind values: form, event, selection_screen_block, class_definition, class_implementation, method, data_block."), mcp.Items(map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"op":          map[string]any{"type": "string"},
 				"target_kind": map[string]any{"type": "string"},
 				"target_name": map[string]any{"type": "string"},
-				"line":        map[string]any{"type": "number"},
-				"end_line":    map[string]any{"type": "number"},
+				"line":        map[string]any{"type": "integer"},
+				"end_line":    map[string]any{"type": "integer"},
 				"value":       map[string]any{"type": "string"},
 			},
 		})),
@@ -329,19 +331,21 @@ func registerTools(s *server.MCPServer, handleServer *handle.Server) {
 
 	// ==================== 35. abap_debugger ====================
 	s.AddTool(mcp.NewTool("abap_debugger",
-		mcp.WithDescription("ABAP debugger actions run through the isolated debugger pipe worker. info returns the current debugger context; explicit reads return only the requested data and pagination; control actions return the action and execution state."),
+		mcp.WithDescription("ABAP debugger actions run through the isolated debugger pipe worker. Read actions need no confirmation. Mutating/control actions require a server-issued challenge: call once, review confirmation.session_id/system/element_id/action, then repeat the same call with confirm=true and confirmation_token. info returns the current debugger context; explicit reads return only the requested data and pagination; control actions return the action and execution state."),
 		mcp.WithString("action", mcp.Required(), mcp.Enum("info", "step_into", "step_over", "step_out", "continue", "stop", "get_variables", "get_variable", "set_variable", "add_variable_watch", "get_call_stack", "select_stack_frame", "get_breakpoints", "set_breakpoint", "delete_breakpoint"), mcp.Description("Debugger action. Every action requires a canonical session_id from a verified debugger handoff.")),
 		mcp.WithString("session_id", mcp.Required(), mcp.Description("Canonical SAP session alias such as con[0]/ses[1] or 0:1. After a verified F8 handoff, use debug_session_id.")),
 		mcp.WithString("element_id", mcp.Description("Explicit debugger control/editor element id. Required for get_breakpoints and set_breakpoint/delete_breakpoint; pass info.source_editor_id for source breakpoints.")),
-		mcp.WithNumber("line", mcp.Description("1-based source line for set_breakpoint/delete_breakpoint; required for those mutations.")),
+		mcp.WithInteger("line", mcp.Description("1-based source line for set_breakpoint/delete_breakpoint; required for those mutations.")),
 		mcp.WithString("name", mcp.Description("Variable or watch name. Required for get_variable, set_variable, and add_variable_watch.")),
 		mcp.WithString("value", mcp.Description("Variable value. Required for set_variable; an empty string is a valid value.")),
-		mcp.WithNumber("frame", mcp.Description("Zero-based call-stack frame index for select_stack_frame (range 0..199).")),
-		mcp.WithNumber("context_lines", mcp.Description("Source context lines before and after the current line for info (default 2, range 0..10).")),
-		mcp.WithNumber("max_stack_frames", mcp.Description("Maximum stack frames returned by info (default 5, range 1..20).")),
-		mcp.WithNumber("max_variables", mcp.Description("Maximum non-empty variables returned by info (default 8, range 0..20).")),
-		mcp.WithNumber("max_rows", mcp.Description("Maximum rows for explicit variable/stack/breakpoint reads (default 20; worker applies its layout limit).")),
-		mcp.WithNumber("start_row", mcp.Description("Zero-based start row for paged variable/stack/breakpoint reads (default 0).")),
+		mcp.WithInteger("frame", mcp.Description("Zero-based call-stack frame index for select_stack_frame (range 0..199).")),
+		mcp.WithInteger("context_lines", mcp.Description("Source context lines before and after the current line for info (default 2, range 0..10).")),
+		mcp.WithInteger("max_stack_frames", mcp.Description("Maximum stack frames returned by info (default 5, range 1..20).")),
+		mcp.WithInteger("max_variables", mcp.Description("Maximum non-empty variables returned by info (default 8, range 0..20).")),
+		mcp.WithInteger("max_rows", mcp.Description("Maximum rows for explicit variable/stack/breakpoint reads (default 20; worker applies its layout limit).")),
+		mcp.WithInteger("start_row", mcp.Description("Zero-based start row for paged variable/stack/breakpoint reads (default 0).")),
+		mcp.WithBoolean("confirm", mcp.Description("Confirm a dangerous debugger mutation/control action. Requires the server-issued confirmation_token from the preceding confirmation_required response.")),
+		mcp.WithString("confirmation_token", mcp.Description("Single-use server-issued token bound to session/system/element/action and mutation parameters. Repeat the same call with confirm=true after reviewing the challenge.")),
 	), handleServer.AbapDebuggerHandler)
 
 	// ==================== 36. worker_diagnostics ====================

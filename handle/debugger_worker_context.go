@@ -38,14 +38,6 @@ type debuggerIdentityEvidence struct {
 	EventName string
 }
 
-const (
-	debuggerStepIntoButtonID = "wnd[0]/tbar[1]/btn[5]"
-	debuggerStepOverButtonID = "wnd[0]/tbar[1]/btn[6]"
-	debuggerStepOutButtonID  = "wnd[0]/tbar[1]/btn[7]"
-	debuggerContinueButtonID = "wnd[0]/tbar[1]/btn[8]"
-	debuggerStopButtonID     = "wnd[0]/tbar[0]/btn[15]"
-)
-
 type debuggerContextError struct {
 	Code      string
 	WaitState string

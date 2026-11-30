@@ -16,7 +16,18 @@ func JSONResponse(result map[string]interface{}) (*mcp.CallToolResult, error) {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal result: %v", err)), nil
 	}
 
-	return mcp.NewToolResultStructured(result, string(jsonData)), nil
+	toolResult := mcp.NewToolResultStructured(result, string(jsonData))
+	toolResult.IsError = responseBusinessFailure(result)
+	return toolResult, nil
+}
+
+func responseBusinessFailure(result map[string]interface{}) bool {
+	for _, key := range []string{"success", "business_success", "overall_business_success"} {
+		if value, ok := result[key].(bool); ok && !value {
+			return true
+		}
+	}
+	return false
 }
 
 func SuccessResponse(data map[string]interface{}) (*mcp.CallToolResult, error) {

@@ -2252,27 +2252,7 @@ func intPayload(payload map[string]interface{}, key string) (int, bool) {
 	if payload == nil {
 		return 0, false
 	}
-	switch value := payload[key].(type) {
-	case int:
-		return value, true
-	case int32:
-		return int(value), true
-	case int64:
-		return int(value), true
-	case float64:
-		return int(value), true
-	case json.Number:
-		i, err := value.Int64()
-		return int(i), err == nil
-	case string:
-		var parsed int
-		if _, err := fmt.Sscanf(strings.TrimSpace(value), "%d", &parsed); err != nil {
-			return 0, false
-		}
-		return parsed, true
-	default:
-		return 0, false
-	}
+	return strictIntFromAny(payload[key])
 }
 
 func boolPayload(payload map[string]interface{}, key string) (bool, bool) {

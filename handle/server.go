@@ -8,15 +8,18 @@ import (
 // Server stores only stable SAP identifiers. COM proxies are acquired per
 // operation and released by the caller that acquired them.
 type Server struct {
-	sessionMu      sync.RWMutex
-	sessionManager *sessionManager
+	sessionMu           sync.RWMutex
+	sessionManager      *sessionManager
+	confirmationMu      sync.Mutex
+	actionConfirmations map[string]actionConfirmation
 }
 
 var defaultSessionManager = newSessionManager()
 
 func NewServer() *Server {
 	return &Server{
-		sessionManager: defaultSessionManager,
+		sessionManager:      defaultSessionManager,
+		actionConfirmations: make(map[string]actionConfirmation),
 	}
 }
 
@@ -35,6 +38,9 @@ func (s *Server) Close() {
 
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
+	s.confirmationMu.Lock()
+	s.actionConfirmations = nil
+	s.confirmationMu.Unlock()
 	s.sessionManager.clear()
 	slog.Info("SAP GUI server resources cleaned up")
 }

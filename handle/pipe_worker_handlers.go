@@ -186,6 +186,17 @@ func (v *requestValidator) RequirePayload(keys ...string) *requestValidator {
 	return v
 }
 
+// RequirePayloadKey validates presence without rejecting valid empty values.
+func (v *requestValidator) RequirePayloadKey(keys ...string) *requestValidator {
+	for _, key := range keys {
+		value, exists := v.req.Payload[key]
+		if !exists || value == nil {
+			v.errors = append(v.errors, fmt.Sprintf("payload.%s is required", key))
+		}
+	}
+	return v
+}
+
 // Check returns an error if any validations failed.
 func (v *requestValidator) Check() error {
 	if len(v.errors) > 0 {

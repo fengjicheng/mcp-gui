@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -16,6 +17,13 @@ func (s *Server) PressButtonHandler(ctx context.Context, request mcp.CallToolReq
 	elementID, err := request.RequireString("element_id")
 	if err != nil {
 		return ErrorResponse("%s", err)
+	}
+	elementID = strings.TrimSpace(elementID)
+	if elementID == "" {
+		return ErrorResponse("element_id must not be empty")
+	}
+	if confirmation, allowed := s.requireActionConfirmation(request, "press_button", "press_button", mainRef, elementID, nil); !allowed {
+		return confirmation, nil
 	}
 	waitTime := request.GetInt("wait_time", 1500)
 	if waitTime < 500 {

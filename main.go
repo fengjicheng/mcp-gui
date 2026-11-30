@@ -79,16 +79,7 @@ func main() {
 	hooks.AddAfterCallTool(func(ctx context.Context, id any, message *mcp.CallToolRequest, result any) {
 		handle.SanitizeToolResultForClient(result)
 	})
-	s := server.NewMCPServer(
-		"SAP GUI MCP Server",
-		Version,
-		server.WithToolCapabilities(false),
-		server.WithResourceCapabilities(false, false),
-		server.WithPromptCapabilities(true),
-		server.WithLogging(),
-		server.WithHooks(hooks),
-		server.WithRecovery(),
-	)
+	s := newMCPServer(hooks)
 
 	registerTools(s, handleServer)
 	registerResources(s)
@@ -101,6 +92,20 @@ func main() {
 		slog.Error("server error", "error", err)
 		exitCode = 1
 	}
+}
+
+func newMCPServer(hooks *server.Hooks) *server.MCPServer {
+	return server.NewMCPServer(
+		"SAP GUI MCP Server",
+		Version,
+		server.WithToolCapabilities(false),
+		server.WithResourceCapabilities(false, false),
+		server.WithPromptCapabilities(true),
+		server.WithLogging(),
+		server.WithHooks(hooks),
+		server.WithInputSchemaValidation(),
+		server.WithRecovery(),
+	)
 }
 
 func serveStdioGracefully(s *server.MCPServer, errLogger *log.Logger, shutdownTimeout time.Duration) error {

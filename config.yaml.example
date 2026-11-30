@@ -2,19 +2,29 @@
 # Copy this file to config.yaml and fill in your actual values
 
 # ============================================================================
+# Server Security and Export Policy
+# ============================================================================
+
+# readonly (default) rejects write-capable tools; full enables explicitly authorized writes
+serverMode: "readonly"
+
+# All grid exports must stay below this directory; existing files are never overwritten
+exportRootDir: "exports"
+
+# ============================================================================
 # Logging Configuration
 # ============================================================================
 
 # Main application log file path (relative or absolute)
 logFile: "logs/sapguimcp.log"
 
-# Log level: trace, debug, info, warn, error
+# Log level: debug, info, warn, error
 logLevel: "debug"
 
 # Log file rotation settings
 logMaxSize: 100      # Maximum size in MB before rotation
-logMaxBackups: 3     # Number of old log files to retain
-logMaxAge: 7         # Maximum days to retain old log files
+logMaxBackups: 3     # Old log files to retain; 0 keeps all backups
+logMaxAge: 7         # Days to retain old log files; 0 disables age-based deletion
 
 # ============================================================================
 # MCP Audit Logging
@@ -26,19 +36,18 @@ auditLogEnabled: true
 # Audit log file path
 auditLogFile: "logs/mcp-audit.log"
 
-# Audit log level: trace, debug, info, warn, error
+# Audit log level: debug, info, warn, error
 auditLogLevel: "debug"
 
-# Directory for storing large MCP response JSON files (when exceeding inline threshold)
+# Directory for storing full MCP response JSON files (opt-in content auditing only)
 auditResultDir: "logs/audit-results"
 
-# ============================================================================
-# MCP Response Format
-# ============================================================================
+# Keep SAP result content out of audit logs by default; enable only for an approved diagnostic workflow
+auditContentEnabled: false
 
-# Response text mode for MCP fallback text
-# Options: "toml" (TOML summary), "json" (full JSON), "structured_only" (only structuredContent)
-responseTextMode: "toml"
+# External audit-result retention
+auditResultMaxFiles: 100
+auditResultMaxAgeDays: 7
 
 # ============================================================================
 # Worker Process Configuration
@@ -57,18 +66,6 @@ workerStartupTimeoutSeconds: 5
 workerLogDir: "logs/workers"
 
 # ============================================================================
-# Smart Dispatch Configuration
-# ============================================================================
-
-# Smart dispatch attempts quick worker first, falls back to full worker on timeout
-smartDispatch:
-  enabled: true
-  quickTimeoutSeconds: 3
-  enabledForOperations:
-    - "component/find_by_id"
-    - "inspect/screen"
-
-# ============================================================================
 # SAP GUI Paths
 # ============================================================================
 
@@ -82,7 +79,8 @@ sapShcutPath: "C:\\Program Files\\SAP\\FrontEnd\\SAPgui\\sapshcut.exe"
 # SAP System Configurations
 # ============================================================================
 
-# List of SAP systems (at least one required)
+# Set SAP_DEV_PASSWORD, SAP_QAS_PASSWORD, and SAP_PRD_PASSWORD in the server environment.
+# Secrets must not be stored in this file or sent through MCP prompts/tools.
 sapSystem:
   # Example System 1
   - sid: "DEV"
@@ -90,7 +88,7 @@ sapSystem:
     connName: "/H/sap-dev.example.com/S/3200"
     mandt: "100"
     user: "YOUR_USERNAME"
-    password: "YOUR_PASSWORD"
+    passwordEnv: "SAP_DEV_PASSWORD"
     language: "EN"
 
   # Example System 2
@@ -99,7 +97,7 @@ sapSystem:
     connName: "/H/sap-qas.example.com/S/3200"
     mandt: "200"
     user: "YOUR_USERNAME"
-    password: "YOUR_PASSWORD"
+    passwordEnv: "SAP_QAS_PASSWORD"
     language: "EN"
 
   # Example System 3 (with router string)
@@ -108,5 +106,5 @@ sapSystem:
     connName: "/H/router.example.com/H/sap-prd.example.com/S/3200"
     mandt: "300"
     user: "YOUR_USERNAME"
-    password: "YOUR_PASSWORD"
+    passwordEnv: "SAP_PRD_PASSWORD"
     language: "EN"

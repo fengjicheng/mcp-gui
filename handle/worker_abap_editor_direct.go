@@ -180,55 +180,24 @@ func abapEditorDispatchDirect(req pipeWorkerRequest, elementID, action string, p
 		err = directApplyAbapEditorEdits(editor, payload, data)
 	case "replace_line", "insert_line", "insert_after_line", "delete_line", "replace_range":
 		err = directSafeAbapEditorEdit(editor, action, payload, data)
-	case "set_breakpoint":
+	case "set_breakpoint", "remove_breakpoint":
 		line, ok := intPayload(payload, "line")
 		if !ok {
 			return nil, fmt.Errorf("line is required for editor breakpoint")
 		}
-		// 检查断点是否已存在（幂等性）
-		alreadySet, checkErr := editor.IsBreakpointSet(int32(line))
-		data["breakpoint_preexisting"] = checkErr == nil && alreadySet
-		// 仅在断点不存在时设置
-		if checkErr != nil || !alreadySet {
-			if err = editor.SetBreakpoint(int32(line)); err != nil {
-				return nil, err
-			}
+		breakpointData, _, breakpointErr := mutateAbapBreakpoint(editor, line, action == "set_breakpoint")
+		for key, value := range breakpointData {
+			data[key] = value
 		}
-		// 验证断点已设置
-		checked, verifyErr := editor.IsBreakpointSet(int32(line))
-		if verifyErr != nil {
-			data["breakpoint_check_error"] = verifyErr.Error()
+		if breakpointErr != nil {
+			return nil, breakpointErr
 		}
-		data["line"] = line
-		data["breakpoint_set"] = checked
-		data["breakpoint_verified"] = verifyErr == nil
-		// 添加指导消息或错误信息
-		if checked && verifyErr == nil {
-			// 成功：返回指导消息
+		if action == "set_breakpoint" {
 			data["message"] = fmt.Sprintf(
 				"断点已在第 %d 行设置。要触发调试：请执行程序（使用 send_command 发送 =ONLI 或其他执行 OKCode）。当执行到该断点时，调试器会自动打开。",
 				line,
 			)
-		} else {
-			// 失败：标记需要读取状态栏
-			data["need_statusbar"] = true
-			data["message"] = fmt.Sprintf("断点设置失败（第 %d 行）", line)
 		}
-	case "remove_breakpoint":
-		line, ok := intPayload(payload, "line")
-		if !ok {
-			return nil, fmt.Errorf("line is required for editor remove_breakpoint")
-		}
-		if err = editor.RemoveBreakpoint(int32(line)); err != nil {
-			return nil, err
-		}
-		checked, verifyErr := editor.IsBreakpointSet(int32(line))
-		if verifyErr != nil {
-			data["breakpoint_check_error"] = verifyErr.Error()
-		}
-		data["line"] = line
-		data["breakpoint_set"] = checked
-		data["breakpoint_verified"] = verifyErr == nil
 	case "is_breakpoint_set":
 		line, ok := intPayload(payload, "line")
 		if !ok {

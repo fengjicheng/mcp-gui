@@ -61,6 +61,7 @@ var pipeWorkerStableResultFields = []string{
 	"verification_required",
 	"unsafe_until_verified",
 	"readiness_probe_required",
+	"retry_safe",
 	"dispatch_accepted",
 	"operation_state",
 	"source_session_id",

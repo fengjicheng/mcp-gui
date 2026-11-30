@@ -26,13 +26,13 @@
 
 - 每次修改代码、文档或配置前，必须先提交当前已有改动，确保工作区没有未提交的历史变更。
 - 每次任务结束后，必须提交本次改动并推送到 GitHub。
-- 本项目不需要测试；不要新增测试文件，不要运行测试作为交付门槛，现有测试文件应移除。
+- 本项目必须保留并新增针对安全边界、并发状态机和工具契约的测试；交付前运行 `make check`（build、vet、test、race）。
 
 ## 项目概述
 基于 SAP GUI Scripting API 文档 (sap_gui_scripting_api8.00PL08.txt) 实现 SAP GUI 组件封装，提供 MCP 服务器通过 COM 自动化与 SAP GUI 交互。
 
 - **模块**: `sap-gui-mcp`
-- **Go 版本**: 1.25.0+
+- **Go 版本**: 1.27.0+
 - **核心依赖**: `github.com/mark3labs/mcp-go`, `github.com/go-ole/go-ole`, `golang.org/x/sys`, `gopkg.in/natefinch/lumberjack.v2`, `gopkg.in/yaml.v3`
 - **API 准则**: SAP GUI 组件、方法、属性和行为必须完全符合 `sap_gui_scripting_api8.00PL08.txt`；不要为了旧版本、非文档接口或历史实现做兼容代码。
 
@@ -47,6 +47,9 @@
 go build -o sap-gui-mcp.exe
 go build ./...
 go install
+
+# 完整交付门禁
+make check
 
 # 代码检查
 go fmt ./...
@@ -70,6 +73,9 @@ go mod tidy
 ### 提交检查清单
 - [ ] `go build ./...` 编译通过
 - [ ] `go fmt ./...` 格式化
+- [ ] `go vet ./...` 静态检查通过
+- [ ] `go test ./...` 测试通过
+- [ ] `CGO_ENABLED=1 go test -race ./...` 无数据竞争
 - [ ] 提交信息符合规范
 
 ### 会话结束流程
@@ -283,8 +289,8 @@ return TextResponse("操作成功")
 
 ### 响应与 GUI DOM v3
 
-- `responseTextMode` 支持 `toml`、`json`、`structured_only`；`toml` 输出摘要文本，`json` 输出完整 JSON 文本，`structured_only` 只返回 `structuredContent`。
-- 大型 MCP 返回会写入 `auditResultDir`（默认 `logs/audit-results`），审计主日志记录结果文件路径。
+- MCP 响应使用 `structuredContent` 作为权威数据；`Content` 保留兼容文本。
+- 审计默认只记录结果元数据；只有显式设置 `auditContentEnabled: true` 才把完整结果写入 `auditResultDir`（默认 `logs/audit-results`）。
 - `gui_dom_tree` 使用 v4 结构：`screen`、`important_fields`、`areas`、`actions`、`nodes`、`node_order`、`stats`；`areas` 只保存节点 id，完整节点属性集中在 `nodes[id]`。
 - `get_sap_gui_tree` 顶层只返回 `request`、`screen`、`modals`、`gui_dom_tree` 和 `guidance`；按钮列表只在 `gui_dom_tree.actions`，窗口/弹窗摘要只在 `screen.window` 和 `modals`。
 - 进入事务或主动获取 GUI DOM 后，必须先检查 `important_fields`。默认日期、输入框默认值、下拉框当前 key/text、checkbox/radio 状态和必填字段会影响执行结果，不能忽略。

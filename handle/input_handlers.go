@@ -27,6 +27,12 @@ func (s *Server) SendKeyHandler(ctx context.Context, request mcp.CallToolRequest
 	}
 	waitTime := max(request.GetInt("wait_time", 1000), 500)
 	windowID := request.GetString("window_id", "wnd[0]")
+	if vkey == sapgui.VKeyF8 {
+		payload := map[string]interface{}{"window_id": windowID, "vkey": int(vkey), "wait_time": waitTime}
+		if confirmation, allowed := s.requireActionConfirmation(request, "sap_send_key", "F8", mainRef, windowID, payload); !allowed {
+			return confirmation, nil
+		}
+	}
 	return s.sendKeyPipeFastResult(ctx, mainRef, windowID, key, vkey, waitTime)
 }
 

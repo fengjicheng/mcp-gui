@@ -24,6 +24,7 @@ type sapSessionID struct {
 
 var sessionIDPattern = regexp.MustCompile(`(?i)con\[(\d+)\].*ses\[(\d+)\]`)
 var partialSessionIDPattern = regexp.MustCompile(`(?i)(?:/app/)?con\[(\d+)\](?:/)?(?:ses)?\[?(\d+)\]?`)
+var numericSessionIDPattern = regexp.MustCompile(`^(\d+):(\d+)$`)
 
 func parseSessionID(ref string) (sapSessionID, error) {
 	ref = canonicalSessionIDInput(ref)
@@ -41,8 +42,8 @@ func parseSessionID(ref string) (sapSessionID, error) {
 	if len(parts) == 2 {
 		connIdx, err1 := strconv.Atoi(parts[0])
 		sessIdx, err2 := strconv.Atoi(parts[1])
-		if err1 == nil && err2 == nil {
-			return sapSessionID{ConnectionIndex: connIdx, SessionIndex: sessIdx}, nil
+		if err1 == nil && err2 == nil && connIdx >= 0 && sessIdx >= 0 {
+			return sapSessionID{ConnectionIndex: connIdx, SessionIndex: sessIdx, MatchByID: true}, nil
 		}
 	}
 	return sapSessionID{}, fmt.Errorf("invalid session_id %q, expected con[0]/ses[0] or 0:0", ref)
@@ -75,6 +76,9 @@ func canonicalSessionIDInput(ref string) string {
 	ref = strings.TrimPrefix(ref, "/app/")
 	if derived := sessionIDFromID(ref); derived != "" {
 		return derived
+	}
+	if matches := numericSessionIDPattern.FindStringSubmatch(ref); len(matches) == 3 {
+		return fmt.Sprintf("con[%s]/ses[%s]", matches[1], matches[2])
 	}
 	if matches := partialSessionIDPattern.FindStringSubmatch(ref); len(matches) == 3 {
 		return fmt.Sprintf("con[%s]/ses[%s]", matches[1], matches[2])

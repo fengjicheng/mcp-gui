@@ -17,7 +17,7 @@ go vet ./...
 go mod tidy
 ```
 
-**验证标准**：不使用测试文件，通过构建和静态检查验证。
+**验证标准**：必须运行 `make check`（build、vet、test、race）；安全边界、并发状态机和工具契约必须有测试覆盖。
 
 ## 核心约束
 
@@ -37,7 +37,7 @@ go mod tidy
 
 ### 2. Session Routing
 
-所有 MCP 工具请求必须携带 `session_id` 参数（格式：`con[0]/ses[1]` 或 `0:1`）。
+所有绑定 SAP session 的 MCP 工具必须携带 `session_id`（格式：`con[0]/ses[1]` 或 `0:1`）。`get_system_search`、`open_sap_logon_pad`、`login_to_sap` 和 `session_manage action=list` 不需要 session_id。
 
 **Coordinator 侧**：
 - `session_id` 只是字符串句柄，用于 worker 映射
@@ -63,7 +63,7 @@ go mod tidy
 ```
 .
 ├── main.go                          # MCP 服务器入口
-├── tools_register.go                # 注册 36 个 MCP 工具
+├── tools_register.go                # 注册 33 个 MCP 工具
 ├── sap_gui_scripting_api8.00PL08.txt # SAP GUI API 文档（权威参考）
 ├── config/                          # 配置管理
 ├── handle/                          # MCP 工具处理器、pipe worker 调度（~80 文件）
@@ -99,7 +99,7 @@ go mod tidy
 ### Session 状态管理
 
 **Session 注册表**（`sessionManager.sessionStates`）：
-- 三源汇聚：auto_login（即时）、scanner_worker（~10s 轮询）、event_watcher（<2s 事件推送）
+- 三源汇聚：configured_login（即时）、scanner_worker（仅完整拓扑，~10s 轮询）、event_watcher（<2s 事件推送）
 - 权威 session 发现来源
 
 **Busy 轮询**：
@@ -142,7 +142,7 @@ GuiComponent
 
 **设计原则**：按控件类型聚合，通过 `action` 参数分发操作，减少 AI 上下文消耗。
 
-**工具分类**（36 个）：
+**工具分类**（33 个）：
 - **会话管理**：`open_sap_logon_pad`、`login_to_sap`、`sap_gui_get_session_info`、`get_system_search`、`session_manage`
 - **命令与按键**：`send_command`、`sap_send_key`、`press_button`、`select_menu`
 - **探查与诊断**：`inspect_sap_gui`（首选）、`find_by_id`、`check_gui_busy`、`worker_diagnostics`
@@ -218,19 +218,23 @@ defer component.Release()
 ```yaml
 logFile: "logs/sapguimcp.log"
 logLevel: "debug"
+serverMode: "readonly"
+exportRootDir: "exports"
 auditLogEnabled: true
+auditContentEnabled: false
 auditLogFile: "logs/mcp-audit.log"
 comTaskTimeoutSeconds: 20  # COM 任务硬超时（调试器激活时挂起最多阻塞至此）
 sapGuiPath: "C:\\Program Files\\sap\\FrontEnd\\SAPGUI\\saplogon.exe"
 sapSystem:
     - sid: "S4X"
+      connName: "S4X"
       mandt: "800"
       user: "basis"
-      password: "***"
+      passwordEnv: "SAP_S4X_PASSWORD"
       language: "EN"
 ```
 
-**注意**：`config.yaml` 含敏感凭据，已在 `.gitignore` 中排除。
+**注意**：密码通过 `passwordEnv` 指向服务端环境变量，不写入 MCP 请求、聊天或 YAML 明文；`config.yaml` 本身仍在 `.gitignore` 中。
 
 ## Git 提交规范
 

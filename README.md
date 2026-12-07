@@ -288,3 +288,13 @@ Pipe worker 是唯一运行模式。普通命令、按键、按钮、菜单选�
 - `golang.org/x/sys`
 - `gopkg.in/natefinch/lumberjack.v2`
 - `gopkg.in/yaml.v3`
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=Awuqing%2FBackupX&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=fengjicheng/mcp-gui&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=fengjicheng/mcp-gui&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=fengjicheng/mcp-gui&type=date&legend=top-left" />
+ </picture>
+</a>

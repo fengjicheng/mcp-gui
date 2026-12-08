@@ -15,6 +15,11 @@ const (
 	abapDebuggerDefaultMaxVariables   = 8
 	abapDebuggerDefaultMaxRows        = 20
 	abapDebuggerMaxFrameIndex         = 199
+	debuggerStepIntoButtonID          = "wnd[0]/tbar[1]/btn[5]"
+	debuggerStepOverButtonID          = "wnd[0]/tbar[1]/btn[6]"
+	debuggerStepOutButtonID           = "wnd[0]/tbar[1]/btn[7]"
+	debuggerContinueButtonID          = "wnd[0]/tbar[1]/btn[8]"
+	debuggerStopButtonID              = "wnd[0]/tbar[0]/btn[15]"
 )
 
 var abapDebuggerActions = map[string]struct {
@@ -64,6 +69,12 @@ func (s *Server) AbapDebuggerHandler(ctx context.Context, request mcp.CallToolRe
 		return abapDebuggerError(sessionID, routeCode, routeMessage)
 	}
 	payload["action"] = action
+	if spec.mutates {
+		confirmationElementID := debuggerConfirmationElementID(action, payload)
+		if confirmation, allowed := s.requireActionConfirmation(request, "abap_debugger", action, targetSessionID, confirmationElementID, payload); !allowed {
+			return confirmation, nil
+		}
+	}
 
 	if !spec.mutates {
 		routedRequest := request
@@ -109,7 +120,7 @@ func validateAbapDebuggerPayload(request mcp.CallToolRequest, action string) (ma
 		if _, present := arguments[key]; !present {
 			continue
 		}
-		value, err := request.RequireInt(key)
+		value, err := requireStrictInt(request, key)
 		if err != nil {
 			return nil, fmt.Errorf("%s must be an integer", key)
 		}
@@ -134,7 +145,7 @@ func validateAbapDebuggerPayload(request mcp.CallToolRequest, action string) (ma
 		payload["element_id"] = elementID
 	}
 	if _, present := arguments["line"]; present {
-		line, err := request.RequireInt("line")
+		line, err := requireStrictInt(request, "line")
 		if err != nil || line < 1 {
 			return nil, fmt.Errorf("line must be a positive integer")
 		}
@@ -155,7 +166,7 @@ func validateAbapDebuggerPayload(request mcp.CallToolRequest, action string) (ma
 	}
 
 	if _, present := arguments["frame"]; present {
-		frame, err := request.RequireInt("frame")
+		frame, err := requireStrictInt(request, "frame")
 		if err != nil || frame < 0 || frame > abapDebuggerMaxFrameIndex {
 			return nil, fmt.Errorf("frame must be an integer in range 0..%d", abapDebuggerMaxFrameIndex)
 		}

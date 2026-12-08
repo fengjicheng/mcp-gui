@@ -1,18 +1,33 @@
 package handle
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
-	"sap-gui-mcp/sapgui"
 	"strings"
 	"time"
+
+	"sap-gui-mcp/sapgui"
 )
 
 func pressButtonWithPostStateDirect(req pipeWorkerRequest, buttonID string, waitTime int) (map[string]interface{}, error) {
 	req.SessionID = canonicalSessionIDInput(req.SessionID)
 	buttonID = strings.TrimSpace(buttonID)
+	result := map[string]interface{}{
+		"element_id":         responseElementID(buttonID),
+		"success":            false,
+		"pressed":            false,
+		"dispatch_accepted":  false,
+		"business_success":   false,
+		"pending":            false,
+		"verified":           false,
+		"verification_state": "not_performed",
+		"retry_safe":         true,
+		"operation_state":    "failed",
+		"error_code":         "invalid_request",
+	}
 	if req.SessionID == "" || buttonID == "" {
-		return nil, fmt.Errorf("session_id and button_id are required")
+		return result, &pipeWorkerDataError{Err: fmt.Errorf("session_id and button_id are required"), Data: result}
 	}
 	if waitTime < 500 {
 		waitTime = 500
@@ -20,31 +35,75 @@ func pressButtonWithPostStateDirect(req pipeWorkerRequest, buttonID string, wait
 
 	session, _, err := workerServerSession(req)
 	if err != nil {
-		return nil, err
+		result["error_code"] = "session_unavailable"
+		return result, &pipeWorkerDataError{Err: err, Data: result}
 	}
-
-	result := map[string]interface{}{
-		"element_id": responseElementID(buttonID),
-		"pressed":    false,
-	}
+	defer session.Release()
 
 	before := buildActionSnapshot(session)
 	result["window_before"] = before["window"]
 	result["transaction_before"] = stringFromInterface(before["transaction"])
 	result["statusbar_before"] = stringFromInterfaceMap(before["statusbar"])
+	if err := validateActionSnapshot(before); err != nil {
+		result["error_code"] = "pre_state_unavailable"
+		result["message"] = "button was not pressed because the pre-press GUI state is unavailable"
+		return result, &pipeWorkerDataError{Err: err, Data: result}
+	}
 
 	component, err := session.FindById(buttonID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to find button %s: %v", buttonID, err)
+		result["error_code"] = "component_not_found"
+		return result, &pipeWorkerDataError{Err: fmt.Errorf("failed to find button %s: %w", buttonID, err), Data: result}
 	}
 	defer component.Release()
 
-	button := sapgui.NewGuiButtonFromComponent(component)
-	if err := button.Press(); err != nil {
-		return nil, fmt.Errorf("failed to press button: %v", err)
+	typeInfo := component.ResolveTypeInfo()
+	if typeInfo.Err != nil {
+		result["error_code"] = "component_type_unavailable"
+		return result, &pipeWorkerDataError{Err: fmt.Errorf("read component type for %s: %w", buttonID, typeInfo.Err), Data: result}
 	}
+	result["element_type"] = typeInfo.RawType
+	result["effective_type"] = typeInfo.EffectiveType
+	if !strings.EqualFold(strings.TrimSpace(typeInfo.RawType), "GuiButton") &&
+		!strings.EqualFold(strings.TrimSpace(typeInfo.EffectiveType), "GuiButton") {
+		result["error_code"] = "unsupported_component_type"
+		return result, &pipeWorkerDataError{
+			Err:  fmt.Errorf("SAP GUI component %s has type %s/%s, only GuiButton can be pressed", buttonID, typeInfo.RawType, typeInfo.EffectiveType),
+			Data: result,
+		}
+	}
+	button := component.AsGuiButton()
+	if button == nil {
+		result["error_code"] = "unsupported_component_type"
+		return result, &pipeWorkerDataError{Err: fmt.Errorf("SAP GUI component %s is not a GuiButton", buttonID), Data: result}
+	}
+
+	if err := pressVerifiedButtonTarget(button); err != nil {
+		var stageErr *writeStageError
+		if errors.As(err, &stageErr) {
+			result["operation_state"] = "failed"
+			result["error_code"] = firstNonEmpty(stageErr.Stage, "press_failed")
+			if stageErr.ResultUnknown {
+				result["action_result_unknown"] = true
+				result["pending"] = true
+				result["retry_safe"] = false
+				result["operation_state"] = "pending"
+				result["error_code"] = "press_result_unknown"
+			}
+		}
+		return result, &pipeWorkerDataError{Err: err, Data: result}
+	}
+
 	result["pressed"] = true
-	result["message"] = "button pressed"
+	result["dispatch_accepted"] = true
+	result["pending"] = true
+	result["operation_state"] = "post_state_pending"
+	time.Sleep(time.Duration(waitTime) * time.Millisecond)
+
+	after := buildActionSnapshot(session)
+	if err := finalizePressButtonPostState(result, after); err != nil {
+		return result, &pipeWorkerDataError{Err: err, Data: result}
+	}
 	return result, nil
 }
 
@@ -102,10 +161,13 @@ func sendVKeyWithPostStateDirect(req pipeWorkerRequest, windowID string, vkey in
 	return result, nil
 }
 
-func sendCommandDirect(req pipeWorkerRequest, command string) error {
+func sendCommandDirect(req pipeWorkerRequest, command string, confirmed bool) error {
 	command = strings.TrimSpace(command)
 	if command == "" {
 		return fmt.Errorf("command is required")
+	}
+	if err := validateCommandConfirmation(command, confirmed); err != nil {
+		return err
 	}
 
 	session, _, err := workerServerSession(req)
@@ -166,31 +228,101 @@ func selectMenuDirect(req pipeWorkerRequest, menuID string) error {
 	return nil
 }
 
-func setComponentTextDirect(req pipeWorkerRequest, elementID, value string) error {
+func setComponentTextDirect(req pipeWorkerRequest, elementID, value string) (map[string]interface{}, error) {
+	result := map[string]interface{}{
+		"element_id":        elementID,
+		"operation_kind":    "property_write",
+		"success":           false,
+		"write_applied":     false,
+		"dispatch_accepted": false,
+		"business_success":  false,
+		"pending":           false,
+		"verified":          false,
+		"retry_safe":        true,
+		"operation_state":   "failed",
+		"error_code":        "text_set_failed",
+	}
 	session, _, err := workerServerSession(req)
 	if err != nil {
-		return err
+		result["error_code"] = "session_unavailable"
+		return result, &pipeWorkerDataError{Err: err, Data: result}
 	}
+	defer session.Release()
 
 	comp, err := session.FindById(elementID)
 	if err != nil {
-		return fmt.Errorf("find SAP GUI text element %s: %w", elementID, err)
+		result["error_code"] = "component_not_found"
+		return result, &pipeWorkerDataError{Err: fmt.Errorf("find SAP GUI text element %s: %w", elementID, err), Data: result}
 	}
 	defer comp.Release()
 
+	typeInfo := comp.ResolveTypeInfo()
+	if typeInfo.Err != nil {
+		result["error_code"] = "component_type_unavailable"
+		return result, &pipeWorkerDataError{Err: fmt.Errorf("read component type for %s: %w", elementID, typeInfo.Err), Data: result}
+	}
+	result["element_type"] = typeInfo.RawType
+	result["effective_type"] = typeInfo.EffectiveType
+	if !isTextSetType(typeInfo.RawType, typeInfo.EffectiveType) {
+		result["error_code"] = "unsupported_component_type"
+		return result, &pipeWorkerDataError{
+			Err:  fmt.Errorf("SAP GUI component %s has type %s/%s, which does not support text.set", elementID, typeInfo.RawType, typeInfo.EffectiveType),
+			Data: result,
+		}
+	}
+
+	if isPasswordTextType(typeInfo.RawType, typeInfo.EffectiveType) {
+		result["error_code"] = "password_field_write_rejected"
+		result["operation_state"] = "failed"
+		result["retry_safe"] = false
+		return result, &pipeWorkerDataError{
+			Err:  fmt.Errorf("text.set refuses GuiPasswordField; use configured server-side login instead"),
+			Data: result,
+		}
+	}
+
 	visual := sapgui.NewGuiVComponentFromComponent(comp)
-	changeable, err := visual.Changeable()
+	actual, err := setTextVerifiedTarget(visual, value, true)
+	result["actual_value"] = actual
+	if err == nil {
+		result["verification_state"] = "verified"
+	} else {
+		result["verification_state"] = "failed"
+	}
 	if err != nil {
-		return fmt.Errorf("read changeable state for %s: %w", elementID, err)
+		var stageErr *writeStageError
+		if errors.As(err, &stageErr) {
+			result["error_code"] = stageErr.Stage
+			result["operation_state"] = "failed"
+			switch stageErr.Stage {
+			case "readback", "set_text":
+				result["dispatch_accepted"] = stageErr.Stage != "set_text"
+				result["write_applied"] = stageErr.Stage != "set_text"
+				result["pending"] = true
+				result["retry_safe"] = false
+				result["action_result_unknown"] = true
+				result["operation_state"] = "pending"
+			case "verification_mismatch":
+				result["dispatch_accepted"] = true
+				result["write_applied"] = true
+				result["retry_safe"] = false
+			}
+		}
+		result["message"] = err.Error()
+		return result, &pipeWorkerDataError{Err: err, Data: result}
 	}
-	if !changeable {
-		return fmt.Errorf("text element %s is read-only", elementID)
-	}
-	if err := visual.SetText(value); err != nil {
-		return fmt.Errorf("set text for %s: %w", elementID, err)
-	}
+
+	result["success"] = true
+	result["write_applied"] = true
+	result["dispatch_accepted"] = true
+	result["business_success"] = true
+	result["pending"] = false
+	result["verified"] = true
+	result["retry_safe"] = false
+	result["operation_state"] = "completed"
+	result["value"] = actual
 	slog.Info("Pipe worker set component text", "element_id", responseElementID(elementID))
-	return nil
+	return result, nil
 }
 
 func pressF4HelpDirect(req pipeWorkerRequest, elementID string) error {
@@ -484,6 +616,11 @@ func directSnapshotStatusbarChanged(before, after map[string]interface{}) bool {
 // --- New snapshot subsystem (sapgui-based, field-compatible replacements) ---
 
 func snapshotStatusbar(session *sapgui.GuiSession) map[string]interface{} {
+	data, _ := snapshotStatusbarChecked(session)
+	return data
+}
+
+func snapshotStatusbarChecked(session *sapgui.GuiSession) (map[string]interface{}, error) {
 	out := map[string]interface{}{
 		"text":             "",
 		"message_type":     "",
@@ -491,23 +628,29 @@ func snapshotStatusbar(session *sapgui.GuiSession) map[string]interface{} {
 	}
 	comp, err := session.FindById("wnd[0]/sbar")
 	if err != nil {
-		return out
+		return out, fmt.Errorf("find wnd[0]/sbar: %w", err)
 	}
 	defer comp.Release()
 	sbar := comp.AsGuiStatusbar()
 	if sbar == nil {
-		return out
+		return out, fmt.Errorf("wnd[0]/sbar is not a GuiStatusbar")
 	}
-	if text, err := sbar.Text(); err == nil {
-		out["text"] = strings.TrimSpace(text)
+	text, err := sbar.Text()
+	if err != nil {
+		return out, fmt.Errorf("read statusbar text: %w", err)
 	}
-	if msgType, err := sbar.MessageType(); err == nil {
-		out["message_type"] = strings.TrimSpace(msgType)
+	out["text"] = strings.TrimSpace(text)
+	msgType, err := sbar.MessageType()
+	if err != nil {
+		return out, fmt.Errorf("read statusbar message type: %w", err)
 	}
-	if popup, err := sbar.MessageAsPopup(); err == nil {
-		out["message_as_popup"] = popup
+	out["message_type"] = strings.TrimSpace(msgType)
+	popup, err := sbar.MessageAsPopup()
+	if err != nil {
+		return out, fmt.Errorf("read statusbar popup flag: %w", err)
 	}
-	return out
+	out["message_as_popup"] = popup
+	return out, nil
 }
 
 func snapshotTransaction(session *sapgui.GuiSession) string {
@@ -626,14 +769,27 @@ func snapshotWindowButtons(container *sapgui.GuiComponent, budget int) []map[str
 func buildActionSnapshot(session *sapgui.GuiSession) map[string]interface{} {
 	snapshot := map[string]interface{}{}
 	busy, err := session.Busy()
-	if err == nil {
+	if err != nil {
+		snapshot["busy_error"] = err.Error()
+	} else {
 		snapshot["busy"] = busy
 	}
-	snapshot["window"] = snapshotActiveWindow(session)
+	window := snapshotActiveWindow(session)
+	snapshot["window"] = window
+	if window == nil {
+		snapshot["window_error"] = "active window is unavailable"
+	}
 	snapshot["transaction"] = snapshotTransaction(session)
-	snapshot["statusbar"] = snapshotStatusbar(session)
+	statusbar, statusbarErr := snapshotStatusbarChecked(session)
+	snapshot["statusbar"] = statusbar
+	if statusbarErr != nil {
+		snapshot["statusbar_error"] = statusbarErr.Error()
+	}
 	windows := snapshotActiveWindows(session)
 	snapshot["active_windows"] = windows
+	if len(windows) == 0 {
+		snapshot["windows_error"] = "active window list is unavailable"
+	}
 	snapshot["popup_detected"] = directHasModalWindow(windows)
 	return snapshot
 }

@@ -5,10 +5,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sap-gui-mcp/sapgui"
-	"sap-gui-mcp/utils"
 	"strings"
 	"time"
+
+	"sap-gui-mcp/config"
+	"sap-gui-mcp/sapgui"
+	"sap-gui-mcp/utils"
 )
 
 func gridViewDispatchDirect(req pipeWorkerRequest, elementID, action string, payload map[string]interface{}) (map[string]interface{}, error) {
@@ -452,6 +454,16 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 	fullPath := filepath.Join(directory, filename)
 	start := time.Now()
 
+	cfg, err := config.GetConfig()
+	if err != nil {
+		return gridViewExportFailure("validate_export_path", "export_config_failed", nil, err)
+	}
+	validatedPath, err := validateExportPath(cfg.ExportRootDir, directory, filename)
+	if err != nil {
+		return gridViewExportFailure("validate_export_path", "export_path_rejected", nil, err)
+	}
+	fullPath = validatedPath
+
 	session, _, err := workerServerSession(req)
 	if err != nil {
 		return gridViewExportFailure("resolve_session", "export_session_resolve_failed", nil, fmt.Errorf("resolve session for grid export: %w", err))
@@ -489,8 +501,11 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 	}
 	time.Sleep(500 * time.Millisecond)
 
-	if err := pressButtonViaSapgui(session, "wnd[1]/tbar[0]/btn[0]"); err != nil {
-		return gridViewExportFailure("confirm_export_format", "export_format_confirm_failed", menuItems, fmt.Errorf("confirm export format dialog: %w", err))
+	if present, title := popupPresent(session); present {
+		if err := waitForUserDismissedModal(session, 30*time.Second); err != nil {
+			return gridViewExportFailure("confirm_export_format", "export_format_user_action_required", menuItems,
+				fmt.Errorf("user_action_required: export format modal %q must be handled by the user: %w", title, err))
+		}
 	}
 	time.Sleep(500 * time.Millisecond)
 
@@ -506,21 +521,15 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 		return gridViewExportFailure("save_export_file", "export_save_failed", menuItems, fmt.Errorf("press export save button: %w", err))
 	}
 
-	dialogResult := WaitAndDismissSecurityDialog(session, 60000)
-
-	if dialogResult.Found {
-		if dialogResult.Dismissed {
-			slog.Info("Grid view export completed, security dialog was dismissed",
-				"element_id", responseElementID(elementID),
-				"dialog_title", dialogResult.Title,
-				"waited_ms", dialogResult.WaitedMs,
-			)
-		} else {
-			if dialogResult.Error != nil {
-				return gridViewExportFailure("handle_security_dialog", "export_security_dialog_failed", menuItems,
-					fmt.Errorf("security dialog handling failed: %w. Dialog title: %s. Manual intervention may be required", dialogResult.Error, dialogResult.Title))
-			}
+	if present, title := popupPresent(session); present {
+		if err := waitForUserDismissedModal(session, 60*time.Second); err != nil {
+			return gridViewExportFailure("handle_security_dialog", "export_security_user_action_required", menuItems,
+				fmt.Errorf("user_action_required: export modal %q must be handled by the user: %w", title, err))
 		}
+		slog.Info("Grid view export modal dismissed by user",
+			"element_id", responseElementID(elementID),
+			"dialog_title", title,
+		)
 	} else {
 		slog.Debug("Grid view export completed without security dialog",
 			"element_id", responseElementID(elementID),
@@ -539,13 +548,14 @@ func gridViewExportDirect(req pipeWorkerRequest, elementID, directory, filename,
 		"export_action_dispatched": true,
 	}
 	if info, err := os.Stat(fullPath); err == nil {
+		if info.ModTime().Before(start.Add(-2 * time.Second)) {
+			return gridViewExportFailure("verify_export_file", "export_file_stale", menuItems, fmt.Errorf("export destination was not updated: %s", fullPath))
+		}
 		data["status"] = "success"
 		data["file_size"] = info.Size()
 		data["message"] = fmt.Sprintf("Exported to: %s (%d bytes)", fullPath, info.Size())
 	} else {
-		data["status"] = "export_triggered"
-		data["message"] = fmt.Sprintf("Export triggered, file expected at: %s", fullPath)
-		data["note"] = "File not immediately available. It may appear after security dialog is dismissed or background processing completes."
+		return gridViewExportFailure("verify_export_file", "export_file_not_created", menuItems, fmt.Errorf("export completed without creating a new file: %s", fullPath))
 	}
 	slog.Info("Pipe worker dispatched grid view export",
 		"element_id", responseElementID(elementID),

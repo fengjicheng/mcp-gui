@@ -45,7 +45,7 @@
 
 ## 主要工具
 
-当前仓库已实现多类 SAP GUI 工具，核心包括：
+当前仓库注册了 33 个 MCP 工具，核心包括：
 
 - 会话管理
   `get_system_search`、`open_sap_logon_pad`、`sap_gui_get_session_info`、`login_to_sap`
@@ -62,8 +62,14 @@
   `tree`
 - 状态栏
   `inspect_sap_gui views=["statusbar"]`、`wait_for_processing`
+- Worker 诊断
+  `worker_diagnostics`
 
-完整注册内容见 [tools_register.go](/D:/sap/myproject/mcp-gui/tools_register.go)。
+完整注册内容见 [tools_register.go](tools_register.go)。
+
+`session_id` 不是所有工具的统一必填项：27 个会话操作工具要求显式 canonical id；`check_gui_busy` 仅在 `scope=session` 时要求；`session_manage action=create` 要求而 `action=list` 无需；`open_sap_logon_pad`、`login_to_sap`、`get_system_search`、`worker_diagnostics` 不声明该参数。canonical 格式为 `con[0]/ses[1]` 或 `0:1`，原始 `GuiSession.Id` 与 `Info.SystemSessionId` 仅用于诊断。
+
+`open_sap_logon_pad` 的 `force` 默认为 `false`；已有同系统会话时默认复用，传 `force=true` 才强制新建连接。
 
 `session_manage` 只提供 `list` 与 `create`。pending 请求由 worker 的最终完成路径收口，unsafe 状态必须取得 `Busy=false` 证据后才能清除；SAP UI 锁定不作为 MCP 会话恢复手段。
 
@@ -81,21 +87,18 @@
 
 变量、调用栈和 Break./Watchpoints 可见行支持 `GuiGridView`、`GuiTableControl`、`GuiTree`。显式提供 `element_id` 时不会静默换用其他控件；`get_breakpoints` 当前要求显式断点 row control `element_id`，`set_breakpoint`、`delete_breakpoint` 必须提供 `GuiAbapEditor` 的 `element_id` 和 1-based `line`。
 
-执行控制不再同步采集完整调试上下文。控制成功响应只返回动作派发和轻量执行状态，例如：
+执行控制不再同步采集完整调试上下文。控制成功响应只返回 `success`、`session_id`、`control_action`、`execution_state` 和可选 `observation_error`，不包含 worker 接收状态、SAP 动作派发状态或派发方式；那些字段只存在于内部 worker/超时诊断中。例如：
 
 ```json
 {
   "success": true,
   "session_id": "con[0]/ses[1]",
   "control_action": "step_over",
-  "worker_accepted": true,
-  "sap_action_dispatched": true,
-  "dispatch_method": "button",
   "execution_state": "debugger_ready"
 }
 ```
 
-需要位置、系统字段、调用栈或变量时，显式调用 `info`、`get_variables`、`get_call_stack` 等读取动作。默认上下文限制为当前行前后各 `2` 行、`5` 个栈帧、最多 `8` 个非空变量；显式行读取默认 `20` 行并支持 `start_row` 分页。读取成功响应只保留 AI 判断所需的紧凑字段，例如：
+需要位置、系统字段、调用栈或变量时，显式调用 `info`、`get_variables`、`get_call_stack` 等读取动作。`info` 默认上下文限制为当前行前后各 `2` 行、`5` 个栈帧、最多 `8` 个非空变量；分页读取动作返回 `pagination`。读取成功响应只保留 AI 判断所需的紧凑字段，例如：
 
 ```json
 {
@@ -115,12 +118,11 @@
     "sy_tabix": "1"
   },
   "stack": [{"index": 0, "program": "ZDEMO", "line": 159}],
-  "context_complete": true,
-  "context_freshness": "current"
+  "context_complete": true
 }
 ```
 
-无法安全观察 `SY-SUBRC` 或 `SY-TABIX` 时，对应值返回 `{"observed": false, "reason": "..."}`，不会猜测。`worker_accepted` 与 `sap_action_dispatched` 分别表示 worker 已接收请求和 SAP 动作已经开始；前者不能作为动作已执行的证据。失败响应使用稳定的 `error_code`、`wait_state` 和 `next_action`，不会附带重复的大型 DOM。
+无法安全观察 `SY-SUBRC` 或 `SY-TABIX` 时，对应值返回 `{"observed": false, "reason": "..."}`，不会猜测。`info` 可附带 `source_editor_id`、`variables` 和 `context_incomplete_reason`；`get_variables`、`get_call_stack`、`get_breakpoints` 返回对应数据与 `pagination`。失败响应使用稳定的 `error_code`、`wait_state` 和 `message`，不会附带重复的大型 DOM。
 
 ## 项目结构
 
@@ -158,11 +160,15 @@
 ```yaml
 logFile: "logs/sap-gui-mcp.log"
 logLevel: "info"
+serverMode: "readonly"
+exportRootDir: "exports"
 auditLogEnabled: true
+auditContentEnabled: false
 auditLogFile: "logs/mcp-audit.log"
 auditLogLevel: "info"
 auditResultDir: "logs/audit-results"
-responseTextMode: "toml" # toml/json/structured_only
+auditResultMaxFiles: 100
+auditResultMaxAgeDays: 7
 logMaxSize: 100
 logMaxBackups: 3
 logMaxAge: 7
@@ -176,21 +182,27 @@ sapSystem:
     connName: "S4X"
     mandt: "100"
     user: "your_user"
-    password: "your_password"
+    passwordEnv: "SAP_S4X_PASSWORD"
     language: "EN"
 ```
 
 说明：
 
 - `logFile` 是普通服务日志
+- `logLevel` 与 `auditLogLevel` 支持 `debug`、`info`、`warn`、`error`；未识别级别按 `info` 处理
 - `auditLogFile` 是 MCP 审计日志
 - `auditLogEnabled` 默认开启；显式设置为 `false` 时关闭审计日志
-- `auditResultDir` 用于保存超过审计日志内联阈值的大型 MCP 返回 JSON
-- `responseTextMode` 控制 MCP fallback text：`toml` 返回 TOML 摘要文本，`json` 返回完整 JSON 文本，`structured_only` 只返回 `structuredContent`
+- `serverMode` 默认 `readonly`，拒绝写工具和直接 worker 写请求；只有在明确授权的写工作流中才设置为 `full`
+- `exportRootDir` 限制导出根目录；拒绝路径穿越、覆盖旧文件和未生成新文件的假成功
+- `passwordEnv` 从服务端环境变量读取密码；密码不进入 MCP prompt、tool 参数、聊天或 YAML 明文
+- `auditContentEnabled` 默认 `false`，审计只记录结果元数据；显式开启后才把完整结果写入 `auditResultDir`
+- `auditResultDir` 仅保存显式开启的内容审计结果，并按 `auditResultMaxFiles`/`auditResultMaxAgeDays` 清理
+- `logMaxBackups` 与 `logMaxAge` 省略时分别默认 `3` 和 `7`；显式 `0` 会保留，分别表示保留全部备份、不按天数删除旧日志
+- 没有可配置的响应文本格式开关；标准 JSON 成功响应同时提供 JSON 文本和 `structuredContent`
 - `sapGuiPath` 和 `sapShcutPath` 为必填
 - `sapSystem` 至少需要一项
 
-### GUI DOM v3
+### GUI DOM v4
 
 `inspect_sap_gui` 是首选只读探查入口。默认 `view=screen` 返回小屏幕快照；需要组合读取时传 `views`，例如 `["screen","statusbar","menus","windows"]`；只有显式请求 `views=["tree"]` 时才返回完整 DOM，并可用 `options.tree.depth/root/filter/max_nodes` 控制大小。
 
@@ -202,9 +214,11 @@ sapSystem:
 
 `inspect_sap_gui views=["tree"]` 返回 `data.tree.dom`，不再使用 `schema_version` 字段；默认 `view=screen` 不返回完整 DOM。
 
-也可通过环境变量 `SAP_CONFIG_PATH` 指定配置文件路径。
+也可通过环境变量 `SAP_CONFIG_PATH` 指定配置文件路径。该路径是唯一配置源；文件缺失、损坏或校验失败时服务启动失败，不会回退到其他配置。
 
 ## 构建
+
+需要 Go 1.27.0 或更高版本。
 
 ```bash
 go build -o sap-gui-mcp.exe
@@ -213,10 +227,15 @@ go build ./...
 
 ## 检查
 
+提交前必须通过 build、vet、test 和 race 门禁；race 需要可用的 C 编译器（Windows 可设置 `CC` 为 MinGW GCC）。
+
 ```bash
-go fmt ./...
+go build ./...
 go vet ./...
-go mod tidy
+go test ./...
+CGO_ENABLED=1 go test -race ./...
+# 或一次运行全部门禁
+make check
 ```
 
 ## 运行

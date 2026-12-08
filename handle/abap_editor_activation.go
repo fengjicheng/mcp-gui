@@ -185,17 +185,5 @@ func dedupeActivationCandidates(candidates []map[string]interface{}) []map[strin
 }
 
 func intFromAny(value interface{}) (int, bool) {
-	switch v := value.(type) {
-	case int:
-		return v, true
-	case int32:
-		return int(v), true
-	case int64:
-		return int(v), true
-	case float64:
-		if v == float64(int(v)) {
-			return int(v), true
-		}
-	}
-	return 0, false
+	return strictIntFromAny(value)
 }

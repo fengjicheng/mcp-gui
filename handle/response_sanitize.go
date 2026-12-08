@@ -76,9 +76,41 @@ func SanitizeToolResultForClient(result any) {
 	if !ok || toolResult == nil {
 		return
 	}
+	changed := preserveClientSafetyEvidence(toolResult.StructuredContent)
 	if sanitizeClientStructuredContent(toolResult.StructuredContent) {
+		changed = true
+	}
+	if structured, ok := toolResult.StructuredContent.(map[string]interface{}); ok {
+		toolResult.IsError = toolResult.IsError || responseBusinessFailure(structured)
+	}
+	if changed {
 		refreshResultText(toolResult)
 	}
+}
+
+// preserveClientSafetyEvidence promotes retry/session-safety verdicts before
+// internal diagnostic containers are removed. False values are meaningful and
+// must be preserved rather than treated as empty.
+func preserveClientSafetyEvidence(value interface{}) bool {
+	structured, ok := value.(map[string]interface{})
+	if !ok || structured == nil {
+		return false
+	}
+	changed := false
+	for _, key := range []string{"unsafe_until_verified", "retry_safe", "action_result_unknown", "operation_state"} {
+		if evidence, exists := structured[key]; exists && evidence != nil {
+			continue
+		}
+		for _, containerKey := range []string{"session_state", "worker_response"} {
+			container := mapFromAny(structured[containerKey])
+			if evidence, exists := container[key]; exists {
+				structured[key] = evidence
+				changed = true
+				break
+			}
+		}
+	}
+	return changed
 }
 
 // clientStringSanitizeKeys lists the response keys whose string values carry

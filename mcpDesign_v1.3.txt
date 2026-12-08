@@ -9,7 +9,7 @@
 +-----------------------------------------------------------------------------+
 |  第 1 层   MCP 接口层                                                        |
 |                                                                             |
-|  入向: 工具调用，必须携带 session_id                                          |
+|  入向: 会话工具必须携带 session_id；登录/发现/诊断工具除外                           |
 |  出向: 同步响应 + 事件外投（四条载体，见图 3）                                 |
 |                                                                             |
 |  说明: 当前为同步模式，调用方阻塞等待结果返回（通常 1-5 秒）                    |
@@ -261,7 +261,7 @@
     dispatched_unknown 的恢复路径:
       · Busy 轮询探测到 Busy() = false → 自动清除，恢复为 idle
       · 持续 5 分钟仍 busy → 自动降级为 unknown（防止永久锁死）
-      · session_manage force_recover → 强制清除（需人工确认）
+      · MCP 不提供 force_recover；必须等待 worker 最终完成与 Busy=false 证据
 
   Elicitation 替代方案（当前未实现）:
     · dispatched_unknown → input_required
@@ -337,9 +337,10 @@
      （不会被 kill）
 
   手动登录模式（auto_login = false）:
-    · 不派发 session/login，无 OpenConnection
+    · open_sap_logon_pad 不派发 session/login，无 OpenConnection
     · 用户手动在 SAP Logon 中登录
     · Session 由 Application 级事件（2002 CreateSession）或拓扑扫描发现
+    · 注册来源记为 event_watcher 或 com_enumeration，不能写成 auto_login
 
   ⚠ 命名陷阱（SAP GUI Scripting API 设计问题）:
     GuiConnection.CreateSession()  空操作 —— 返回 sessions.ElementAt(0)
@@ -421,7 +422,7 @@
 
 
 +-----------------------------------------------------------------------------+
-|  图 10  工具表面分类（MCP 工具 36 个）                                        |
+|  图 10  工具表面分类（MCP 工具 33 个）                                        |
 +-----------------------------------------------------------------------------+
 
   分类原则:
@@ -441,7 +442,7 @@
     · grid_view               ALV 网格（自动调度）
     · tree                    树控件
     · abap_debugger           调试器专用工具
-    · session_manage          会话管理（list / force_recover）
+    · session_manage          会话管理（list / create）
     · worker_diagnostics      worker 健康诊断
 
   完整清单见 tools_register.go
@@ -536,7 +537,7 @@
 
   3. 证据链记录协议未完整实现
      · 协议已定义，但 snapshot_evidence 操作和比对逻辑未实现
-     · 当前 dispatched_unknown 只能通过 Busy 轮询或 force_recover 恢复
+     · 当前 dispatched_unknown 只能通过 worker 最终完成与 Busy=false 证据恢复
      · 优先级: P1
 
   4. Passport 证据不可用

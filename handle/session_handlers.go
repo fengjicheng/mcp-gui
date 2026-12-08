@@ -99,27 +99,11 @@ func (s *Server) openSapLogonPadWithWorker(ctx context.Context, request mcp.Call
 		return TextResponse("SAP Logon started successfully")
 	}
 
-	targetSystem, err := config.GetDefaultSapSystem()
-	if system != "" {
-		if configured, cfgErr := config.GetSapSystemBySID(system); cfgErr == nil {
-			targetSystem = configured
-		} else {
-			slog.Warn("Specified system not found in config, using default", "system", system, "error", cfgErr)
-		}
-	}
+	params, err := resolveConfiguredLoginParams(system, request.GetString("language", ""))
 	if err != nil {
-		slog.Warn("Cannot auto-login: no system configuration found", "error", err)
-		return TextResponse("SAP Logon started but auto-login failed (no system configuration)")
+		return ErrorResponse("Cannot auto-login: %v", err)
 	}
-	return s.loginWithWorker(ctx, request, loginParams{
-		System:      targetSystem.SID,
-		ConnStr:     targetSystem.ConnName,
-		Client:      targetSystem.Mandt,
-		User:        targetSystem.User,
-		Password:    targetSystem.Password,
-		Language:    targetSystem.Language,
-		UsingConfig: true,
-	})
+	return s.loginWithWorker(ctx, request, params)
 }
 
 // GetSessionInfoHandler 获取指定 SAP 会话的完整信息（会话状态 + 状态栏 + 标题栏）
@@ -144,128 +128,55 @@ func addSessionSafetyWarning(result map[string]interface{}) {
 // LoginGuideHandler 登录引导 Prompt 处理器
 // 交互式引导用户完成 SAP 登录，收集必要信息后执行登录
 func (s *Server) LoginGuideHandler(ctx context.Context, request mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
-	system := request.Params.Arguments["system"]
-	client := request.Params.Arguments["client"]
-	user := request.Params.Arguments["user"]
-	password := request.Params.Arguments["password"]
-	language := request.Params.Arguments["language"]
-
-	// 检查必需参数
-	missing := []string{}
-	if client == "" {
-		missing = append(missing, "client")
-	}
-	if user == "" {
-		missing = append(missing, "user")
-	}
-	if password == "" {
-		missing = append(missing, "password")
-	}
-
-	// 如果参数缺失，返回友好的提示信息
-	if len(missing) > 0 {
-		promptText := fmt.Sprintf(`请提供以下信息以完成 SAP 登录：
-
-缺失的参数：%v
-
-必需参数：
-- client: SAP 客户端号（如：100）- 必需
-- user: SAP 用户名 - 必需
-- password: SAP 密码 - 必需
-
-可选参数：
-- system: SAP 系统ID（如：PRD、DEV）- 可选，不提供则使用配置中的默认系统
-- language: SAP 语言代码（默认：EN）- 可选
-
-示例：
-- system: S4X
-- client: 800
-- user: basis
-- password: ***
-- language: EN`, missing)
-
+	system := strings.TrimSpace(request.Params.Arguments["system"])
+	language := strings.TrimSpace(request.Params.Arguments["language"])
+	if system == "" {
 		messages := []mcp.PromptMessage{
-			mcp.NewPromptMessage(
-				mcp.RoleUser,
-				mcp.NewTextContent("I want to login to SAP"),
-			),
-			mcp.NewPromptMessage(
-				mcp.RoleAssistant,
-				mcp.NewTextContent(promptText),
-			),
+			mcp.NewPromptMessage(mcp.RoleUser, mcp.NewTextContent("I want to login to SAP")),
+			mcp.NewPromptMessage(mcp.RoleAssistant, mcp.NewTextContent("Choose an exact configured SAP system SID. Call get_system_search first if needed. Credentials are resolved server-side and must not be pasted into chat.")),
 		}
-
-		return mcp.NewGetPromptResult(
-			"Login guide - waiting for user input",
-			messages,
-		), nil
+		return mcp.NewGetPromptResult("Login guide - select a configured system", messages), nil
 	}
 
-	// 所有参数都提供了，执行登录
-	params := resolveLoginParams(system, client, user, password, language)
-
-	// 通过 worker 执行登录
-	mcpRequest := mcp.CallToolRequest{
-		Params: mcp.CallToolParams{
-			Name: "login_to_sap",
-			Arguments: map[string]interface{}{
-				"system":   params.System,
-				"client":   params.Client,
-				"user":     params.User,
-				"password": params.Password,
-				"language": params.Language,
-			},
-		},
-	}
-	result, err := s.loginWithWorker(ctx, mcpRequest, params)
+	params, err := resolveConfiguredLoginParams(system, language)
 	if err != nil {
-		errorText := formatLoginError(err)
 		messages := []mcp.PromptMessage{
-			mcp.NewPromptMessage(
-				mcp.RoleUser,
-				mcp.NewTextContent(fmt.Sprintf("Login with system=%s, client=%s, user=%s", system, client, user)),
-			),
-			mcp.NewPromptMessage(
-				mcp.RoleAssistant,
-				mcp.NewTextContent(errorText),
-			),
+			mcp.NewPromptMessage(mcp.RoleUser, mcp.NewTextContent("Login to the selected SAP system")),
+			mcp.NewPromptMessage(mcp.RoleAssistant, mcp.NewTextContent(formatLoginError(err))),
 		}
 		return mcp.NewGetPromptResult("Login failed", messages), nil
 	}
 
-	// 从结果中提取成功信息
+	mcpRequest := mcp.CallToolRequest{Params: mcp.CallToolParams{
+		Name: "login_to_sap",
+		Arguments: map[string]interface{}{
+			"system":   params.System,
+			"language": params.Language,
+		},
+	}}
+	result, err := s.loginWithWorker(ctx, mcpRequest, params)
+	if err != nil {
+		messages := []mcp.PromptMessage{
+			mcp.NewPromptMessage(mcp.RoleUser, mcp.NewTextContent(fmt.Sprintf("Login with system=%s", params.System))),
+			mcp.NewPromptMessage(mcp.RoleAssistant, mcp.NewTextContent(formatLoginError(err))),
+		}
+		return mcp.NewGetPromptResult("Login failed", messages), nil
+	}
+
 	var successData map[string]interface{}
 	if result.StructuredContent != nil {
 		successData, _ = result.StructuredContent.(map[string]interface{})
 	}
-
-	successText := fmt.Sprintf(`登录成功！
-
-系统信息：
-- 系统: %s
-- 连接: %s
-- 用户: %s
-- 客户端: %s
-- 语言: %s
-- 使用配置: %v`, system, params.ConnStr, params.User, params.Client, params.Language, params.UsingConfig)
-
+	successText := fmt.Sprintf("登录成功！\n\n系统信息：\n- 系统: %s\n- 用户: %s\n- 客户端: %s\n- 语言: %s", params.System, params.User, params.Client, params.Language)
 	if successData != nil {
 		if sysName, ok := successData["system"].(string); ok && sysName != "" {
-			system = sysName
+			successText = fmt.Sprintf("登录成功！\n\n系统信息：\n- 系统: %s\n- 用户: %s\n- 客户端: %s\n- 语言: %s", sysName, params.User, params.Client, params.Language)
 		}
 	}
-
 	messages := []mcp.PromptMessage{
-		mcp.NewPromptMessage(
-			mcp.RoleUser,
-			mcp.NewTextContent(fmt.Sprintf("Login with system=%s, client=%s, user=%s", system, client, user)),
-		),
-		mcp.NewPromptMessage(
-			mcp.RoleAssistant,
-			mcp.NewTextContent(successText),
-		),
+		mcp.NewPromptMessage(mcp.RoleUser, mcp.NewTextContent(fmt.Sprintf("Login with system=%s", params.System))),
+		mcp.NewPromptMessage(mcp.RoleAssistant, mcp.NewTextContent(successText)),
 	}
-
 	return mcp.NewGetPromptResult("Login successful", messages), nil
 }
 
@@ -330,48 +241,32 @@ func isLoginSubmittedIncompleteError(err error) bool {
 	return errors.As(err, &submitted)
 }
 
-// resolveLoginParams 从配置和用户输入解析登录参数
-func resolveLoginParams(system, client, user, password, language string) loginParams {
-	if language == "" {
-		language = "EN"
+// resolveConfiguredLoginParams resolves a login target exclusively from config.
+// Unknown, empty, or ambiguous targets fail closed; no connection string or
+// credential is accepted from the MCP client.
+func resolveConfiguredLoginParams(system, language string) (loginParams, error) {
+	system = strings.TrimSpace(system)
+	if system == "" {
+		return loginParams{}, fmt.Errorf("system is required for configured login")
 	}
-
-	if sysConfig, err := config.GetSapSystemBySID(system); err == nil {
-		params := loginParams{
-			System:      system,
-			ConnStr:     sysConfig.ConnName,
-			Client:      sysConfig.Mandt,
-			User:        sysConfig.User,
-			Password:    sysConfig.Password,
-			Language:    sysConfig.Language,
-			UsingConfig: true,
-		}
-		if client != "" {
-			params.Client = client
-		}
-		if user != "" {
-			params.User = user
-		}
-		if password != "" {
-			params.Password = password
-		}
-		if language != "" && language != "EN" {
-			params.Language = language
-		}
-		slog.Info("Using config for login", "sid", system, "connName", params.ConnStr, "user", params.User, "client", params.Client)
-		return params
+	sysConfig, err := config.GetSapSystemBySID(system)
+	if err != nil {
+		return loginParams{}, err
 	}
-
-	slog.Info("Using manual parameters for login", "connStr", system, "user", user, "client", client)
-	return loginParams{
-		System:      system,
-		ConnStr:     system,
-		Client:      client,
-		User:        user,
-		Password:    password,
-		Language:    language,
-		UsingConfig: false,
+	params := loginParams{
+		System:      sysConfig.SID,
+		ConnStr:     sysConfig.ConnName,
+		Client:      sysConfig.Mandt,
+		User:        sysConfig.User,
+		Password:    sysConfig.Password,
+		Language:    sysConfig.Language,
+		UsingConfig: true,
 	}
+	if strings.TrimSpace(language) != "" {
+		params.Language = strings.TrimSpace(language)
+	}
+	slog.Info("Using configured login target", "sid", params.System, "user", params.User, "client", params.Client)
+	return params, nil
 }
 
 // executeLogin 执行登录并设置当前会话
@@ -633,69 +528,14 @@ func handlePostLoginPopups(session *sapgui.GuiSession) error {
 	return nil
 }
 
-// LoginToSapHandler 登录到 SAP 系统（手动登录）
+// LoginToSapHandler logs into an exact configured SAP system.
+// Client-supplied connection strings and credentials are intentionally rejected.
 func (s *Server) LoginToSapHandler(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	system := request.GetString("system", "")
-	client := request.GetString("client", "")
-	user := request.GetString("user", "")
-	password := request.GetString("password", "")
-	language := request.GetString("language", "EN")
-
-	if client == "" || user == "" || password == "" {
-		missingParams := []string{}
-		if client == "" {
-			missingParams = append(missingParams, "client")
-		}
-		if user == "" {
-			missingParams = append(missingParams, "user")
-		}
-		if password == "" {
-			missingParams = append(missingParams, "password")
-		}
-
-		return ErrorResponse("Missing required parameters: %v. The login_to_sap tool requires client, user, and password. Use open_sap_logon_pad with auto_login=true for automatic login.", missingParams)
+	params, err := resolveConfiguredLoginParams(request.GetString("system", ""), request.GetString("language", ""))
+	if err != nil {
+		return ErrorResponse("Cannot login: %v", err)
 	}
-	if isMaskedPassword(password) {
-		return JSONResponse(map[string]interface{}{
-			"success":          false,
-			"business_success": false,
-			"verified":         true,
-			"operation_state":  "blocked",
-			"wait_state":       "masked_password_rejected",
-			"error_code":       "masked_password_rejected",
-			"system":           system,
-			"message":          "login_to_sap rejected a masked password. Password values such as ****** from get_system_search are not usable credentials.",
-			"recovery_hint":    "For Source='config' systems, call open_sap_logon_pad with auto_login=true and system=<Sid>. Use login_to_sap only when the user explicitly provides the real password.",
-		})
-	}
-
-	params := resolveManualLoginParams(system, client, user, password, language)
 	return s.loginWithWorker(ctx, request, params)
-}
-
-func isMaskedPassword(password string) bool {
-	password = strings.TrimSpace(password)
-	if password == "" {
-		return false
-	}
-	for _, r := range password {
-		if r != '*' {
-			return false
-		}
-	}
-	return true
-}
-
-func resolveManualLoginParams(system, client, user, password, language string) loginParams {
-	params := resolveLoginParams(system, client, user, password, language)
-	params.User = user
-	params.Password = password
-	params.Client = client
-	params.UsingConfig = false
-	if strings.TrimSpace(language) != "" {
-		params.Language = language
-	}
-	return params
 }
 
 func (s *Server) loginWithWorker(ctx context.Context, request mcp.CallToolRequest, params loginParams) (*mcp.CallToolResult, error) {
@@ -727,8 +567,13 @@ func (s *Server) loginWithWorker(ctx context.Context, request mcp.CallToolReques
 		return ErrorResponse("Login failed: worker response did not include a stable session_id")
 	}
 
-	// Immediate registration: auto_login is the fastest source (~0ms after login completes)
-	defaultSessionManager.registerSession(sessionID, "auto_login", map[string]interface{}{
+	// Immediate registration: configured login is the fastest source after the
+	// worker returns a stable canonical session identifier.
+	source := "configured_login"
+	if !params.UsingConfig {
+		source = "manual_login"
+	}
+	defaultSessionManager.registerSession(sessionID, source, map[string]interface{}{
 		"system": params.System,
 		"user":   params.User,
 		"client": params.Client,

@@ -52,30 +52,43 @@ func (m *sessionManager) startBusyPolling() {
 		return
 	}
 	m.stopChan = make(chan struct{})
+	m.busyPollDone = make(chan struct{})
+	stop := m.stopChan
+	done := m.busyPollDone
 	m.mu.Unlock()
-	go m.busyPollLoop()
+	go func() {
+		defer close(done)
+		m.busyPollLoop(stop)
+	}()
 	slog.Info("[sessionManager] busy polling started")
 }
 
 func (m *sessionManager) stopBusyPolling() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.stopChan != nil {
+	stop := m.stopChan
+	done := m.busyPollDone
+	m.stopChan = nil
+	m.busyPollDone = nil
+	if stop != nil {
 		select {
-		case <-m.stopChan:
+		case <-stop:
 		default:
-			close(m.stopChan)
+			close(stop)
 		}
+	}
+	m.mu.Unlock()
+	if done != nil {
+		<-done
 	}
 }
 
-func (m *sessionManager) busyPollLoop() {
+func (m *sessionManager) busyPollLoop(stop <-chan struct{}) {
 	for {
 		timer := time.NewTimer(m.pollInterval())
 		select {
 		case <-timer.C:
 			m.pollAllSessions()
-		case <-m.stopChan:
+		case <-stop:
 			timer.Stop()
 			slog.Info("[sessionManager] busy polling stopped")
 			return
@@ -184,14 +197,16 @@ func (m *sessionManager) refreshRegistryFromWorkers(ctx context.Context, forceSc
 					"issue_count", len(scan.Diagnostics),
 					"issues", scan.Diagnostics)
 			}
-			for _, session := range scan.Sessions {
-				sessionID := firstStringField(session, "session_id")
-				if m.hasSessionRuntimeState(sessionID) {
-					m.registerSession(sessionID, "scanner_worker", nil)
-				} else if reservation, reserved := m.handleSessionObserved(sessionID, "scanner_worker"); reserved {
-					go executeDebuggerCandidateVerification(reservation)
+			if scan.Complete {
+				for _, session := range scan.Sessions {
+					sessionID := firstStringField(session, "session_id")
+					if m.hasSessionRuntimeState(sessionID) {
+						m.registerSession(sessionID, "scanner_worker", nil)
+					} else if reservation, reserved := m.handleSessionObserved(sessionID, "scanner_worker"); reserved {
+						go executeDebuggerCandidateVerification(reservation)
+					}
+					add(sessionID)
 				}
-				add(sessionID)
 			}
 		}
 	}

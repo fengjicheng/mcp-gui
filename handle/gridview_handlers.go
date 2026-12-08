@@ -59,10 +59,16 @@ func (s *Server) GridViewActionHandler(ctx context.Context, request mcp.CallTool
 		if missingSession != nil {
 			return missingSession, nil
 		}
-		return s.gridViewPipeFastResult(ctx, sessionID, elementID, action, "grid_view_"+action, map[string]interface{}{
+		payload := map[string]interface{}{
 			"row_index": int(rowIndex),
 			"column":    column,
-		})
+		}
+		if action == "press_button" {
+			if confirmation, allowed := s.requireActionConfirmation(request, "grid_view", "action.press_button", sessionID, elementID, payload); !allowed {
+				return confirmation, nil
+			}
+		}
+		return s.gridViewPipeFastResult(ctx, sessionID, elementID, action, "grid_view_"+action, payload)
 	case "enter":
 		sessionID, missingSession := s.requirePipeFastSessionID(request, "grid_view_press_enter", elementID)
 		if missingSession != nil {
@@ -246,9 +252,11 @@ func (s *Server) GridViewToolbarHandler(ctx context.Context, request mcp.CallToo
 		if missingSession != nil {
 			return missingSession, nil
 		}
-		return s.gridViewPipeFastResult(ctx, sessionID, elementID, "toolbar_press", "grid_view_toolbar_press", map[string]interface{}{
-			"button_id": buttonID,
-		})
+		payload := map[string]interface{}{"button_id": buttonID}
+		if confirmation, allowed := s.requireActionConfirmation(request, "grid_view", "toolbar.press", sessionID, elementID+"/"+buttonID, payload); !allowed {
+			return confirmation, nil
+		}
+		return s.gridViewPipeFastResult(ctx, sessionID, elementID, "toolbar_press", "grid_view_toolbar_press", payload)
 	case "context":
 		buttonID, err := request.RequireString("button_id")
 		if err != nil {

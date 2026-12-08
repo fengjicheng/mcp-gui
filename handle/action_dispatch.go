@@ -53,6 +53,16 @@ func normalizeCommandDispatch(command string) commandDispatch {
 	return dispatch
 }
 
+func validateCommandConfirmation(command string, confirmed bool) error {
+	normalized := normalizeCommandDispatch(command).NormalizedCommand
+	lower := strings.ToLower(normalized)
+	dangerous := strings.HasPrefix(lower, "/n") || lower == "/i" || strings.HasPrefix(lower, "/$")
+	if dangerous && !confirmed {
+		return fmt.Errorf("SAP command %q can discard unsaved work or reset shared state; retry with confirm=true to explicitly authorize it", normalized)
+	}
+	return nil
+}
+
 func (s *Server) resolveWindowContext(session *sapgui.GuiSession, explicitWindowID string) (*windowContext, error) {
 	windowID := strings.TrimSpace(explicitWindowID)
 

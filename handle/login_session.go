@@ -63,72 +63,8 @@ func setLoginFieldsBatch(session *sapgui.GuiSession, cfg *config.Config) error {
 }
 
 // ============================================================================
-// 组件查找
-// ============================================================================
-
-// matchesTypeAndText 检查组件是否匹配类型和文本
-func matchesTypeAndText(comp *sapgui.GuiComponent, typ string, candidates []string) bool {
-	if comp.Type() != typ {
-		return false
-	}
-
-	// 转换为 GuiVComponent 以访问 Text 和 Tooltip
-	vcomp := comp.AsGuiVComponent()
-	if vcomp == nil {
-		return false
-	}
-	defer vcomp.Release()
-
-	text, _ := vcomp.Text()
-	tooltip, _ := vcomp.Tooltip()
-	textLower := strings.ToLower(text)
-	tooltipLower := strings.ToLower(tooltip)
-
-	for _, candidate := range candidates {
-		lower := strings.ToLower(candidate)
-		if strings.Contains(textLower, lower) || strings.Contains(tooltipLower, lower) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// findComponentByTypeAndText 按类型和文本查找组件（使用 sapgui 封装替代 BFS）
-func findComponentByTypeAndText(container *sapgui.GuiContainer, typ string, candidates []string) (*sapgui.GuiComponent, error) {
-	// 获取所有子组件（递归）
-	children, err := container.GetAllChildren(true)
-	if err != nil {
-		return nil, fmt.Errorf("获取子组件失败: %w", err)
-	}
-
-	// 保持 120 节点扫描上限作为安全保护
-	maxScan := 120
-	if len(children) > maxScan {
-		children = children[:maxScan]
-	}
-
-	// 线性搜索匹配组件
-	var match *sapgui.GuiComponent
-	for _, child := range children {
-		if match == nil && matchesTypeAndText(child, typ, candidates) {
-			match = child
-		} else {
-			child.Release()
-		}
-	}
-	if match == nil {
-		return nil, fmt.Errorf("未找到类型 %s 包含文本 %v 的组件", typ, candidates)
-	}
-	return match, nil
-}
-
-// ============================================================================
 // 弹窗处理
 // ============================================================================
-
-// loginPopupCandidates 登录后弹窗确认按钮的候选文本
-var loginPopupCandidates = []string{"继续", "continue", "确定", "ok"}
 
 // popupPresent 检测 wnd[1] 弹窗是否存在，返回是否存在与窗口标题
 func popupPresent(session *sapgui.GuiSession) (bool, string) {
@@ -149,36 +85,6 @@ func popupPresent(session *sapgui.GuiSession) (bool, string) {
 
 	title, _ := vcomp.Text()
 	return true, title
-}
-
-// dismissLoginPopup 在 wnd[1] 弹窗中查找并点击确认按钮以关闭弹窗
-// 替代旧 dismissModalPopup 的盲发 Enter，改用按钮 Press 更可靠
-func dismissLoginPopup(session *sapgui.GuiSession) error {
-	window, err := session.FindById("wnd[1]")
-	if err != nil {
-		return err
-	}
-	defer window.Release()
-
-	mainWindow := sapgui.NewGuiMainWindowFromComponent(window)
-	defer mainWindow.Release()
-
-	container := mainWindow.AsGuiContainer()
-	if container == nil {
-		return fmt.Errorf("无法转换为 GuiContainer")
-	}
-	defer container.Release()
-
-	comp, err := findComponentByTypeAndText(container, "GuiButton", loginPopupCandidates)
-	if err != nil {
-		return err
-	}
-	defer comp.Release()
-
-	button := sapgui.NewGuiButtonFromComponent(comp)
-	defer button.Release()
-
-	return button.Press()
 }
 
 // ============================================================================
@@ -222,14 +128,10 @@ func handlePostLoginPopup(session *sapgui.GuiSession) error {
 		}
 
 		if !busy {
-			// 关闭 wnd[1] 弹窗（无弹窗或无法识别则忽略，连续弹窗由循环逐轮关闭）
-			_ = dismissLoginPopup(session)
-
-			// 再次检查是否还忙碌
-			busy, err = session.Busy()
-			if err == nil && !busy {
-				return nil // 登录完成
+			if present, title := popupPresent(session); present {
+				return fmt.Errorf("user_action_required: SAP GUI modal %q must be handled by the user", title)
 			}
+			return nil
 		}
 
 		time.Sleep(300 * time.Millisecond)
@@ -282,43 +184,9 @@ func handlePostLoginPopupWorker(req pipeWorkerRequest) (map[string]interface{}, 
 
 	data["window_id"] = "wnd[1]"
 	data["title"] = title
-	titleLower := strings.ToLower(title)
-
-	// 处理安全弹窗
-	if strings.Contains(titleLower, "sap gui") && (strings.Contains(titleLower, "security") || strings.Contains(titleLower, "安全")) {
-		if err := dismissLoginPopup(session); err == nil {
-			data["handled"] = true
-			data["popup_type"] = "security"
-			data["elapsed_ms"] = time.Since(start).Milliseconds()
-			return data, nil
-		}
-	}
-
-	// 处理多重登录弹窗（不依赖标题，直接尝试关闭）
-	if err := dismissLoginPopup(session); err == nil {
-		data["handled"] = true
-		data["popup_type"] = "multi_login"
-		data["elapsed_ms"] = time.Since(start).Milliseconds()
-		return data, nil
-	}
-
-	// 处理版权/信息弹窗
-	if strings.Contains(titleLower, "copyright") || strings.Contains(titleLower, "information") {
-		if err := dismissLoginPopup(session); err == nil {
-			data["handled"] = true
-			if strings.Contains(titleLower, "copyright") {
-				data["popup_type"] = "copyright"
-			} else {
-				data["popup_type"] = "information"
-			}
-			data["elapsed_ms"] = time.Since(start).Milliseconds()
-			return data, nil
-		}
-	}
-
-	data["message"] = "popup was not recognized"
+	data["message"] = "popup requires user action"
 	data["elapsed_ms"] = time.Since(start).Milliseconds()
-	return data, nil
+	return data, fmt.Errorf("user_action_required: SAP GUI modal %q must be handled by the user", title)
 }
 
 // submitLoginWorker Worker 侧登录提交函数（用于 pipe worker）
@@ -369,16 +237,14 @@ func submitLoginWorker(req pipeWorkerRequest, client, user, password, lang strin
 		case <-timeout:
 			return nil, fmt.Errorf("等待登录完成超时（30秒）")
 		case <-ticker.C:
-			// 先关闭弹窗（Copyright/多重登录等），避免遮挡登录完成判定
+			// Any modal requires explicit user action; never press a dialog
+			// button on the user's behalf.
 			if present, title := popupPresent(session); present {
-				if err := dismissLoginPopup(session); err != nil {
-					result["modal"] = map[string]interface{}{
-						"title":   title,
-						"handled": false,
-					}
-					return result, fmt.Errorf("登录被弹窗阻挡: %s", title)
+				result["modal"] = map[string]interface{}{
+					"title":   title,
+					"handled": false,
 				}
-				continue
+				return result, fmt.Errorf("user_action_required: login blocked by SAP GUI modal %q", title)
 			}
 			// 判定登录是否完成
 			if tx, done := loginCompleted(session); done {

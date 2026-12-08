@@ -39,14 +39,17 @@ func handleDebuggerReadVariable(req pipeWorkerRequest, info pipeWorkerInfo) pipe
 
 func handleDebuggerWriteVariable(req pipeWorkerRequest, info pipeWorkerInfo) pipeWorkerResponse {
 	resp := debuggerWorkerResponse(req, info)
-	if err := validateRequest(req).RequireSessionID().RequirePayload("name").RequirePayload("value").Check(); err != nil {
+	if err := validateRequest(req).RequireSessionID().RequirePayload("name").RequirePayloadKey("value").Check(); err != nil {
 		return errorResponse(resp, "invalid_request", "missing_required", err.Error())
 	}
 	name := strings.TrimSpace(stringPayload(req.Payload, "name"))
 	if name == "" {
 		return errorResponse(resp, "invalid_request", "invalid_name", "name must not be empty")
 	}
-	value := rawStringPayload(req.Payload, "value")
+	value, ok := req.Payload["value"].(string)
+	if !ok {
+		return errorResponse(resp, "invalid_request", "invalid_value", "payload.value must be a string")
+	}
 	requestCtx, err := openDebuggerRequestContext(req)
 	if err != nil {
 		return debuggerContextErrorResponse(resp, err)
@@ -241,22 +244,22 @@ func handleDebuggerBreakpointMutation(req pipeWorkerRequest, info pipeWorkerInfo
 	if editor == nil {
 		return debuggerDataError(resp, "unsupported_layout", fmt.Sprintf("%s is not a GuiAbapEditor", elementID))
 	}
-	if set {
-		err = editor.SetBreakpoint(int32(line))
-	} else {
-		err = editor.RemoveBreakpoint(int32(line))
-	}
-	if err != nil {
-		return debuggerDataError(resp, "breakpoint_update_failed", err.Error())
-	}
-	observed, verifyErr := editor.GetBreakpoint(int32(line))
-	if verifyErr != nil || observed != set {
-		return debuggerDataError(resp, "breakpoint_verification_failed", fmt.Sprintf("breakpoint line %d verification returned set=%t error=%v", line, observed, verifyErr))
+	breakpointData, phase, breakpointErr := mutateAbapBreakpoint(editor, line, set)
+	if breakpointErr != nil {
+		errorCode := "breakpoint_verification_failed"
+		if phase == "mutation" {
+			errorCode = "breakpoint_update_failed"
+		}
+		return debuggerDataError(resp, errorCode, breakpointErr.Error())
 	}
 
 	data := map[string]interface{}{
 		"session_id": requestCtx.SessionID,
-		"breakpoint": map[string]interface{}{"element_id": elementID, "line": line, "set": observed},
+		"breakpoint": map[string]interface{}{
+			"element_id": elementID,
+			"line":       line,
+			"set":        breakpointData["breakpoint_set"],
+		},
 	}
 	return successResponse(resp, "debugger breakpoint updated", data)
 }

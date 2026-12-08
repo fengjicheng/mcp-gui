@@ -83,7 +83,6 @@ func RunPipeWorker(args []string) int {
 	eventPipeName := fs.String(strings.TrimPrefix(pipeWorkerEventPipeArg, "--"), "", "event named pipe path")
 	role := fs.String("worker-role", "", "worker role")
 	sessionID := fs.String("session-id", "", "SAP GUI session id")
-	token := fs.String("auth-token", "", "worker auth token")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
@@ -92,8 +91,9 @@ func RunPipeWorker(args []string) int {
 		fmt.Fprintln(os.Stderr, "command-pipe-name and event-pipe-name are required")
 		return 2
 	}
-	if strings.TrimSpace(*token) == "" {
-		fmt.Fprintln(os.Stderr, "auth-token is required")
+	token := strings.TrimSpace(os.Getenv(pipeWorkerAuthTokenEnv))
+	if token == "" {
+		fmt.Fprintln(os.Stderr, pipeWorkerAuthTokenEnv+" is required")
 		return 2
 	}
 	setupPipeWorkerLogger(strings.TrimSpace(*role))
@@ -142,7 +142,7 @@ func RunPipeWorker(args []string) int {
 		Version:   pipeWorkerVersion,
 		Kind:      "handshake",
 		Success:   true,
-		AuthToken: strings.TrimSpace(*token),
+		AuthToken: token,
 		Message:   "pipe worker ready",
 		Worker:    info,
 		StartedAt: startedAt.Format(time.RFC3339Nano),
@@ -199,6 +199,17 @@ func RunPipeWorker(args []string) int {
 				Worker:    info,
 				WaitState: "invalid_request",
 				ErrorCode: "write_policy_mismatch",
+				Message:   err.Error(),
+				Data:      map[string]interface{}{},
+			}
+		} else if err := enforceReadOnlyPipeRequest(req); err != nil {
+			resp = pipeWorkerResponse{
+				Version:   pipeWorkerVersion,
+				RequestID: req.RequestID,
+				Success:   false,
+				Worker:    info,
+				WaitState: "blocked",
+				ErrorCode: "read_only_policy_rejected",
 				Message:   err.Error(),
 				Data:      map[string]interface{}{},
 			}
@@ -425,9 +436,20 @@ func pipeWorkerHealthPing(req pipeWorkerRequest) bool {
 
 var defaultPipeWorkerManager = newPipeWorkerManager()
 
+var errPipeWorkerManagerClosed = errors.New("pipe worker manager is closed")
+
+type pipeWorkerStart struct {
+	done   chan struct{}
+	worker *managedPipeWorker
+	err    error
+}
+
 type pipeWorkerManager struct {
-	mu      sync.Mutex
-	workers map[string]*managedPipeWorker
+	mu          sync.Mutex
+	workers     map[string]*managedPipeWorker
+	starting    map[string]*pipeWorkerStart
+	startWorker func(context.Context, string) (*managedPipeWorker, error)
+	closed      bool
 }
 
 type managedPipeWorker struct {
@@ -446,6 +468,7 @@ type managedPipeWorker struct {
 	output          *syncBuffer
 	pid             int
 	workerEpoch     string
+	startedAt       time.Time
 	processWait     *pipeWorkerProcessWait
 	terminalDone    chan struct{}
 	readerDone      chan struct{}
@@ -634,7 +657,8 @@ type pipePendingSuccessor struct {
 
 func newPipeWorkerManager() *pipeWorkerManager {
 	return &pipeWorkerManager{
-		workers: map[string]*managedPipeWorker{},
+		workers:  map[string]*managedPipeWorker{},
+		starting: map[string]*pipeWorkerStart{},
 	}
 }
 
@@ -644,35 +668,72 @@ func (m *pipeWorkerManager) StartWorker(ctx context.Context, sessionID string) (
 	key := pipeWorkerKey(sessionID)
 
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, errPipeWorkerManagerClosed
+	}
 	if worker := m.workers[key]; worker != nil && !worker.isClosed() {
 		m.mu.Unlock()
 		return worker, nil
 	}
+	if start := m.starting[key]; start != nil {
+		done := start.done
+		m.mu.Unlock()
+		select {
+		case <-done:
+			return start.worker, start.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	start := &pipeWorkerStart{done: make(chan struct{})}
+	m.starting[key] = start
 	m.mu.Unlock()
 
-	worker, err := startManagedPipeWorker(ctx, sessionID)
-	if err != nil {
+	startWorker := m.startWorker
+	if startWorker == nil {
+		startWorker = startManagedPipeWorkerProcess
+	}
+	worker, err := startWorker(ctx, sessionID)
+	var retire *managedPipeWorker
+	retireReason := "duplicate_worker"
+	m.mu.Lock()
+	switch {
+	case m.closed:
+		start.err = errPipeWorkerManagerClosed
+		retire = worker
+		retireReason = "server_shutdown"
+	case err != nil:
+		start.err = err
+	case m.workers[key] != nil && !m.workers[key].isClosed():
+		start.worker = m.workers[key]
+		retire = worker
+	default:
+		m.workers[key] = worker
+		start.worker = worker
+	}
+	delete(m.starting, key)
+	if retire != nil {
+		m.mu.Unlock()
+		retire.terminalClose(retireReason, start.err)
+		m.mu.Lock()
+	}
+	close(start.done)
+	m.mu.Unlock()
+
+	if start.err != nil {
 		slog.Error("failed to start persistent pipe worker",
 			"session_id", sessionID,
 			"worker_key", key,
-			"error", err,
+			"error", start.err,
 		)
-		return nil, err
+		return nil, start.err
 	}
-
-	m.mu.Lock()
-	if existing := m.workers[key]; existing != nil && !existing.isClosed() {
-		m.mu.Unlock()
-		worker.shutdown("duplicate_worker")
-		return existing, nil
-	}
-	m.workers[key] = worker
-	m.mu.Unlock()
 
 	// Monitor worker process exit and clean up manager state.
-	go m.monitorWorkerExit(worker)
+	go m.monitorWorkerExit(start.worker)
 
-	return worker, nil
+	return start.worker, nil
 }
 
 // monitorWorkerExit waits for worker process to exit, completes terminal state,
@@ -722,6 +783,9 @@ func (m *pipeWorkerManager) CallWorker(ctx context.Context, sessionID string, re
 
 	// Derive mutation policy directly from the tool and action.
 	req.IsWriteOp = writeOpPolicy("", req)
+	if err := enforceReadOnlyPipeRequest(req); err != nil {
+		return pipeWorkerCallResult{}, err
+	}
 
 	worker, err := m.StartWorker(ctx, req.SessionID)
 	if err != nil {
@@ -782,31 +846,45 @@ func (m *pipeWorkerManager) CallWorker(ctx context.Context, sessionID string, re
 // 也在 m.workers 中，随此一并 shutdown；monitorWorkerExit 同理覆盖其退出清理。
 func (m *pipeWorkerManager) ShutdownAll() {
 	m.mu.Lock()
+	m.closed = true
 	workers := make([]*managedPipeWorker, 0, len(m.workers))
 	for key, worker := range m.workers {
 		workers = append(workers, worker)
 		delete(m.workers, key)
 	}
+	starts := make([]chan struct{}, 0, len(m.starting))
+	for _, start := range m.starting {
+		starts = append(starts, start.done)
+	}
 	m.mu.Unlock()
+	for _, done := range starts {
+		<-done
+	}
 	for _, worker := range workers {
 		worker.shutdown("server_shutdown")
 	}
 }
 
-func (m *pipeWorkerManager) terminalCloseSession(sessionID, reason string, cause error) {
+func (m *pipeWorkerManager) terminalCloseSession(sessionID string, occurredAt time.Time, expectedPID int, expectedEpoch, reason string, cause error) {
 	key := pipeWorkerKey(canonicalSessionIDInput(sessionID))
 	m.mu.Lock()
 	worker := m.workers[key]
 	m.mu.Unlock()
-	if worker != nil {
-		worker.terminalClose(reason, cause)
+	if worker == nil || (expectedPID > 0 && worker.pid != expectedPID) || (expectedEpoch != "" && worker.workerEpoch != expectedEpoch) {
+		return
+	}
+	if occurredAt.IsZero() || worker.startedAt.IsZero() || !worker.startedAt.After(occurredAt) {
+		worker.retire(reason, cause)
 	}
 }
 
-func startManagedPipeWorker(ctx context.Context, sessionID string) (*managedPipeWorker, error) {
+func startManagedPipeWorkerProcess(ctx context.Context, sessionID string) (*managedPipeWorker, error) {
 	commandPipeName := newPipeName(sessionID)
 	eventPipeName := newPipeName(sessionID)
-	token := newPipeToken()
+	token, err := newPipeToken()
+	if err != nil {
+		return nil, fmt.Errorf("generate pipe worker auth token: %w", err)
+	}
 	commandFile, commandHandle, err := createNamedPipeServer(commandPipeName, windows.PIPE_ACCESS_OUTBOUND)
 	if err != nil {
 		return nil, err
@@ -827,17 +905,9 @@ func startManagedPipeWorker(ctx context.Context, sessionID string) (*managedPipe
 	if sessionID == watcherSessionKey {
 		workerRole = watcherRole
 	}
-	args := []string{
-		pipeWorkerArg,
-		pipeWorkerCommandPipeArg, commandPipeName,
-		pipeWorkerEventPipeArg, eventPipeName,
-		"--auth-token", token,
-		"--worker-role", workerRole,
-	}
-	if sessionID != "" {
-		args = append(args, "--session-id", sessionID)
-	}
+	args := pipeWorkerArgs(commandPipeName, eventPipeName, workerRole, sessionID)
 	cmd := exec.Command(exe, args...)
+	cmd.Env = pipeWorkerEnvironment(token)
 	output := &syncBuffer{}
 	cmd.Stdout = output
 	cmd.Stderr = output
@@ -906,6 +976,10 @@ func startManagedPipeWorker(ctx context.Context, sessionID string) (*managedPipe
 	if err := validatePipeWorkerHandshake(handshake, token, cmd.Process.Pid, workerRole, sessionID); err != nil {
 		return failStartup(pipeWorkerHandshakeKillReason(handshake, token), err)
 	}
+	startedAt, _ := time.Parse(time.RFC3339Nano, handshake.StartedAt)
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
 
 	worker := &managedPipeWorker{
 		key:             pipeWorkerKey(sessionID),
@@ -923,6 +997,7 @@ func startManagedPipeWorker(ctx context.Context, sessionID string) (*managedPipe
 		output:          output,
 		pid:             cmd.Process.Pid,
 		workerEpoch:     handshake.StartedAt,
+		startedAt:       startedAt,
 		processWait:     processWait,
 		terminalDone:    make(chan struct{}),
 		readerDone:      make(chan struct{}),
@@ -962,14 +1037,9 @@ func (w *managedPipeWorker) call(ctx context.Context, req pipeWorkerRequest) (pi
 	case result = <-entry.result:
 		return w.logCallResult(req, result, entry.finalErr)
 	case <-ctx.Done():
-		if !w.markForegroundTimedOut(entry) {
+		if !w.retireForegroundTimeout(entry, ctx.Err()) {
 			result = <-entry.result
 			return w.logCallResult(req, result, entry.finalErr)
-		}
-		select {
-		case result = <-entry.result:
-			return w.logCallResult(req, result, entry.finalErr)
-		default:
 		}
 		return w.foregroundTimeoutResult(result, req, ctx.Err())
 	}
@@ -1178,7 +1248,12 @@ func (w *managedPipeWorker) readLoop() {
 			}
 			handlePipeNotification(notif)
 			if notif.Event == "session_destroyed" {
-				go defaultPipeWorkerManager.terminalCloseSession(notif.SessionID, "session_destroyed", fmt.Errorf("SAP GUI session destroyed"))
+				occurredAt, err := time.Parse(time.RFC3339Nano, notif.Timestamp)
+				if err != nil {
+					slog.Warn("ignoring session_destroyed with invalid timestamp", "session_id", notif.SessionID, "worker_pid", w.pid, "error", err)
+					continue
+				}
+				defaultPipeWorkerManager.terminalCloseSession(notif.SessionID, occurredAt, w.pid, w.workerEpoch, "session_destroyed", fmt.Errorf("SAP GUI session destroyed"))
 			}
 		case "response":
 			if err := w.routeResponse(envelope.response()); err != nil {
@@ -1251,13 +1326,15 @@ func (w *managedPipeWorker) routeResponse(resp pipeWorkerResponse) error {
 }
 
 func finishPendingCompletion(entry *pipePendingEntry, result pipeWorkerCallResult, err error, notifyAccepted bool, foregroundTimedOut bool, onFinal func(pipeWorkerCallResult, error, bool)) {
+	callbackResult := result
+	callbackResult.Response.Data = cloneMap(result.Response.Data)
 	if notifyAccepted {
 		close(entry.dispatchAcceptedCh)
 	}
 	entry.result <- result
 	close(entry.result)
 	if onFinal != nil {
-		onFinal(result, err, foregroundTimedOut)
+		onFinal(callbackResult, err, foregroundTimedOut)
 	}
 }
 
@@ -1392,13 +1469,15 @@ func (w *managedPipeWorker) completeTerminalPending(reason string, err error) {
 	}
 }
 
-func (w *managedPipeWorker) markForegroundTimedOut(entry *pipePendingEntry) bool {
+func (w *managedPipeWorker) retireForegroundTimeout(entry *pipePendingEntry, cause error) bool {
 	w.pendingMu.Lock()
-	defer w.pendingMu.Unlock()
 	if entry == nil || w.inflight != entry || entry.completed || w.inflight.request.RequestID != entry.request.RequestID {
+		w.pendingMu.Unlock()
 		return false
 	}
 	entry.foregroundTimedOut = true
+	w.pendingMu.Unlock()
+	w.retire("foreground_timeout", cause)
 	return true
 }
 
@@ -1506,6 +1585,13 @@ func (w *managedPipeWorker) terminalClose(reason string, cause error) {
 		return
 	}
 	w.finishClosing(reason, cause, closeState)
+}
+
+func (w *managedPipeWorker) retire(reason string, cause error) {
+	reason, closeState, owner := w.beginClosing(reason)
+	if owner {
+		go w.finishClosing(reason, cause, closeState)
+	}
 }
 
 func (w *managedPipeWorker) beginClosing(reason string) (string, pipeWorkerCloseState, bool) {
@@ -1634,45 +1720,51 @@ func (w *managedPipeWorker) startHealthMonitor() {
 				if err == nil && !result.Response.Success {
 					err = fmt.Errorf("pipe worker health response failed: %s", firstNonEmpty(result.Response.Message, result.Response.ErrorCode, result.Response.WaitState))
 				}
-
-				w.stateMu.Lock()
-				if w.closing || w.closed {
-					w.stateMu.Unlock()
-					return
-				}
-				if err != nil {
-					if !w.heartbeatFailed {
-						w.heartbeatFailed = true
-						slog.Warn("pipe worker health check failed",
-							"worker_pid", w.pid,
-							"worker_role", w.role,
-							"session_id", w.sessionID,
-							"error", err,
-							"output_tail", pipeWorkerOutputTail(result.Output),
-						)
-					}
-				} else {
-					wasFailedBefore := w.heartbeatFailed
-					w.lastHeartbeat = time.Now()
-					w.heartbeatFailed = false
-					if wasFailedBefore {
-						slog.Info("pipe worker health check recovered",
-							"worker_pid", w.pid,
-							"worker_role", w.role,
-							"session_id", w.sessionID,
-						)
-					} else {
-						slog.Debug("pipe worker health check passed",
-							"worker_pid", w.pid,
-							"worker_role", w.role,
-							"session_id", w.sessionID,
-						)
-					}
-				}
-				w.stateMu.Unlock()
+				w.recordHealthCheckResult(result, err)
 			}
 		}
 	}()
+}
+
+func (w *managedPipeWorker) recordHealthCheckResult(result pipeWorkerCallResult, err error) {
+	w.stateMu.Lock()
+	if w.closing || w.closed {
+		w.stateMu.Unlock()
+		return
+	}
+	if err != nil {
+		if !w.heartbeatFailed {
+			w.heartbeatFailed = true
+			slog.Warn("pipe worker health check failed",
+				"worker_pid", w.pid,
+				"worker_role", w.role,
+				"session_id", w.sessionID,
+				"error", err,
+				"output_tail", pipeWorkerOutputTail(result.Output),
+			)
+		}
+	} else {
+		wasFailedBefore := w.heartbeatFailed
+		w.lastHeartbeat = time.Now()
+		w.heartbeatFailed = false
+		if wasFailedBefore {
+			slog.Info("pipe worker health check recovered",
+				"worker_pid", w.pid,
+				"worker_role", w.role,
+				"session_id", w.sessionID,
+			)
+		} else {
+			slog.Debug("pipe worker health check passed",
+				"worker_pid", w.pid,
+				"worker_role", w.role,
+				"session_id", w.sessionID,
+			)
+		}
+	}
+	w.stateMu.Unlock()
+	if err != nil {
+		w.retire("health_check_failed", err)
+	}
 }
 
 func pipeWorkerOutputTail(output string) string {
@@ -2181,19 +2273,51 @@ func loadRuntimeConfig() (*config.Config, error) {
 }
 
 func newPipeName(role string) string {
-	return `\\.\pipe\sap-gui-mcp-` + fmt.Sprint(os.Getpid()) + "-" + sanitizePipeNamePart(role) + "-" + newPipeToken()
+	return `\\.\pipe\sap-gui-mcp-` + fmt.Sprint(os.Getpid()) + "-" + sanitizePipeNamePart(role) + "-" + mustNewPipeToken()
 }
 
 func newPipeRequestID() string {
-	return time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + newPipeToken()
+	return time.Now().UTC().Format("20060102T150405.000000000Z") + "-" + mustNewPipeToken()
 }
 
-func newPipeToken() string {
-	var b [12]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
+func newPipeToken() (string, error) {
+	var b [32]byte
+	if _, err := io.ReadFull(rand.Reader, b[:]); err != nil {
+		return "", fmt.Errorf("generate secure random token: %w", err)
 	}
-	return hex.EncodeToString(b[:])
+	return hex.EncodeToString(b[:]), nil
+}
+
+func mustNewPipeToken() string {
+	token, err := newPipeToken()
+	if err != nil {
+		panic(err)
+	}
+	return token
+}
+
+func pipeWorkerArgs(commandPipeName, eventPipeName, role, sessionID string) []string {
+	args := []string{
+		pipeWorkerArg,
+		pipeWorkerCommandPipeArg, commandPipeName,
+		pipeWorkerEventPipeArg, eventPipeName,
+		"--worker-role", role,
+	}
+	if sessionID != "" {
+		args = append(args, "--session-id", sessionID)
+	}
+	return args
+}
+
+func pipeWorkerEnvironment(token string) []string {
+	prefix := pipeWorkerAuthTokenEnv + "="
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, item := range os.Environ() {
+		if !strings.HasPrefix(item, prefix) {
+			env = append(env, item)
+		}
+	}
+	return append(env, prefix+token)
 }
 
 func sanitizePipeNamePart(value string) string {
@@ -2252,27 +2376,7 @@ func intPayload(payload map[string]interface{}, key string) (int, bool) {
 	if payload == nil {
 		return 0, false
 	}
-	switch value := payload[key].(type) {
-	case int:
-		return value, true
-	case int32:
-		return int(value), true
-	case int64:
-		return int(value), true
-	case float64:
-		return int(value), true
-	case json.Number:
-		i, err := value.Int64()
-		return int(i), err == nil
-	case string:
-		var parsed int
-		if _, err := fmt.Sscanf(strings.TrimSpace(value), "%d", &parsed); err != nil {
-			return 0, false
-		}
-		return parsed, true
-	default:
-		return 0, false
-	}
+	return strictIntFromAny(payload[key])
 }
 
 func boolPayload(payload map[string]interface{}, key string) (bool, bool) {

@@ -13,7 +13,6 @@ import (
 
 	"sap-gui-mcp/config"
 	"sap-gui-mcp/handle"
-	"sap-gui-mcp/sapgui"
 	"sap-gui-mcp/utils"
 
 	"github.com/mark3labs/mcp-go/mcp"
@@ -37,22 +36,12 @@ func main() {
 	}
 	slog.Info("application starting")
 
-	// Coordinator COM task timeout: honor config like the worker pipe-worker entry
-	// (pipe_worker_windows.go). Without this the coordinator falls back to the
-	// hardcoded 20s default, which freezes the STA for that long on a hung SAP
-	// Scripting call (e.g. ABAP debugger activation) before the timeout fires
-	// and the stuck STA worker is detached for lazy rebuild.
-	// Busy guard TTLs: injected here rather than read from config inside utils,
-	// because utils and config are both leaf packages that must not depend on
-	// each other. Defaults are unchanged (200ms / 10s) when config omits them.
+	// Coordinator must not initialize COM. SAP GUI COM is confined to pipe
+	// workers; only pure timing knobs are applied in this process.
 	utils.ApplyComTuning(utils.ComTuning{
 		BusyGuardReadTTL:      time.Duration(cfg.BusyGuardReadTTLMillis) * time.Millisecond,
 		BusyGuardUncertainTTL: time.Duration(cfg.BusyGuardUncertainTTLSecond) * time.Second,
 	})
-
-	if err := sapgui.Init(time.Duration(cfg.ComTaskTimeoutSeconds) * time.Second); err != nil {
-		slog.Error("failed to set COM task timeout from config", "error", err, "comTaskTimeoutSeconds", cfg.ComTaskTimeoutSeconds)
-	}
 
 	handleServer := handle.NewServer()
 
@@ -79,16 +68,7 @@ func main() {
 	hooks.AddAfterCallTool(func(ctx context.Context, id any, message *mcp.CallToolRequest, result any) {
 		handle.SanitizeToolResultForClient(result)
 	})
-	s := server.NewMCPServer(
-		"SAP GUI MCP Server",
-		Version,
-		server.WithToolCapabilities(false),
-		server.WithResourceCapabilities(false, false),
-		server.WithPromptCapabilities(true),
-		server.WithLogging(),
-		server.WithHooks(hooks),
-		server.WithRecovery(),
-	)
+	s := newMCPServer(hooks)
 
 	registerTools(s, handleServer)
 	registerResources(s)
@@ -101,6 +81,21 @@ func main() {
 		slog.Error("server error", "error", err)
 		exitCode = 1
 	}
+}
+
+func newMCPServer(hooks *server.Hooks) *server.MCPServer {
+	return server.NewMCPServer(
+		"SAP GUI MCP Server",
+		Version,
+		server.WithToolCapabilities(false),
+		server.WithResourceCapabilities(false, false),
+		server.WithPromptCapabilities(true),
+		server.WithLogging(),
+		server.WithHooks(hooks),
+		server.WithToolHandlerMiddleware(handle.ReadOnlyToolMiddleware()),
+		server.WithInputSchemaValidation(),
+		server.WithRecovery(),
+	)
 }
 
 func serveStdioGracefully(s *server.MCPServer, errLogger *log.Logger, shutdownTimeout time.Duration) error {
@@ -205,24 +200,13 @@ func registerResources(s *server.MCPServer) {
 
 func registerPrompts(s *server.MCPServer, handleServer *handle.Server) {
 	loginGuidePrompt := mcp.NewPrompt("login_guide",
-		mcp.WithPromptDescription("Interactive guide for SAP login. Collects required information (system, client, user, password) from user and performs login. Use this when user wants to login but hasn't provided all credentials."),
+		mcp.WithPromptDescription("Guide the user to choose an exact configured SAP system. Secrets are resolved server-side and never requested in chat."),
 		mcp.WithArgument("system",
-			mcp.ArgumentDescription("SAP system ID (e.g., 'PRD', 'DEV'). Optional - can use default from config if not provided."),
-		),
-		mcp.WithArgument("client",
 			mcp.RequiredArgument(),
-			mcp.ArgumentDescription("SAP client number (e.g., '100'). Required."),
-		),
-		mcp.WithArgument("user",
-			mcp.RequiredArgument(),
-			mcp.ArgumentDescription("SAP username. Required."),
-		),
-		mcp.WithArgument("password",
-			mcp.RequiredArgument(),
-			mcp.ArgumentDescription("SAP password. Required."),
+			mcp.ArgumentDescription("Exact configured SAP system SID."),
 		),
 		mcp.WithArgument("language",
-			mcp.ArgumentDescription("SAP language code (default: System Language). Optional."),
+			mcp.ArgumentDescription("Optional SAP language override."),
 		),
 	)
 	s.AddPrompt(loginGuidePrompt, handleServer.LoginGuideHandler)

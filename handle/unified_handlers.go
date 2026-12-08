@@ -27,6 +27,9 @@ func (s *Server) TextHandler(ctx context.Context, request mcp.CallToolRequest) (
 		if _, err := request.RequireString("value"); err != nil {
 			return ErrorResponse("value is required for action 'set': %v", err)
 		}
+		if IsPasswordElementID(elementID) {
+			return ErrorResponse("password fields cannot be set through the text tool; use configured server-side login")
+		}
 		sessionID, missingSession := s.requirePipeFastSessionID(request, "text.set", elementID)
 		if missingSession != nil {
 			return missingSession, nil

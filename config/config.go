@@ -21,6 +21,10 @@ const (
 	defaultLogFile                     = "logs/sap-gui-mcp.log"
 	defaultAuditLogFile                = "logs/mcp-audit.log"
 	defaultAuditResultDir              = "logs/audit-results"
+	defaultAuditResultMaxFiles         = 100
+	defaultAuditResultMaxAgeDays       = 7
+	defaultExportRootDir               = "exports"
+	defaultServerMode                  = "readonly"
 	defaultLogLevel                    = "info"
 	defaultComTaskTimeoutSeconds       = 20
 	defaultBusyGuardReadTTLMillis      = 200
@@ -31,8 +35,6 @@ const (
 	defaultLogMaxSize                  = 100
 	defaultLogMaxAge                   = 7
 	defaultLogBackups                  = 3
-	defaultSmartDispatchEnabled        = true
-	defaultSmartDispatchQuickTimeout   = 3
 )
 
 var (
@@ -55,6 +57,10 @@ func GetConfig() (*Config, error) {
 }
 
 func loadConfig() (*Config, error) {
+	if envPath := strings.TrimSpace(os.Getenv("SAP_CONFIG_PATH")); envPath != "" {
+		return loadConfigPath(envPath)
+	}
+
 	exePath, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get executable path: %w", err)
@@ -72,10 +78,6 @@ func loadConfig() (*Config, error) {
 		"sap_config.yaml",
 	}
 
-	if envPath := os.Getenv("SAP_CONFIG_PATH"); envPath != "" {
-		configPaths = append([]string{envPath}, configPaths...)
-	}
-
 	var lastErr error
 	for _, configPath := range configPaths {
 		if _, err := os.Stat(configPath); err != nil {
@@ -85,50 +87,68 @@ func loadConfig() (*Config, error) {
 			lastErr = fmt.Errorf("failed to stat config file %s: %w", configPath, err)
 			continue
 		}
-
-		data, err := os.ReadFile(configPath)
+		cfg, err := loadConfigPath(configPath)
 		if err != nil {
-			lastErr = fmt.Errorf("failed to read config file %s: %w", configPath, err)
+			lastErr = err
 			continue
 		}
-		data, err = decodeConfigData(data)
-		if err != nil {
-			lastErr = fmt.Errorf("failed to decode config file %s: %w", configPath, err)
-			continue
-		}
-
-		var cfg Config
-		if err := yaml.Unmarshal(data, &cfg); err != nil {
-			lastErr = fmt.Errorf("failed to parse config file %s: %w", configPath, err)
-			continue
-		}
-		cfg.auditLogEnabledSet = yamlMappingHasKey(data, "auditLogEnabled")
-
-		configBaseDir := filepath.Dir(configPath)
-		if absConfigPath, err := filepath.Abs(configPath); err == nil {
-			configBaseDir = filepath.Dir(absConfigPath)
-		}
-
-		if err := applyDefaultsAndNormalize(&cfg, configBaseDir); err != nil {
-			lastErr = fmt.Errorf("failed to normalize config file %s: %w", configPath, err)
-			continue
-		}
-		if err := validateConfig(&cfg); err != nil {
-			lastErr = fmt.Errorf("config validation failed for %s: %w", configPath, err)
-			continue
-		}
-		if err := initLogger(&cfg); err != nil {
-			return nil, fmt.Errorf("failed to initialize logger: %w", err)
-		}
-
-		return &cfg, nil
+		return cfg, nil
 	}
 
 	if lastErr != nil {
 		return nil, lastErr
 	}
-
 	return nil, fmt.Errorf("no config file found in any of the expected locations: %v", configPaths)
+}
+
+func loadConfigPath(configPath string) (*Config, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file %s: %w", configPath, err)
+	}
+	data, err = decodeConfigData(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode config file %s: %w", configPath, err)
+	}
+
+	var cfg Config
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse config file %s: %w", configPath, err)
+	}
+	if err := resolveConfiguredPasswords(&cfg); err != nil {
+		return nil, fmt.Errorf("failed to resolve configured credentials for %s: %w", configPath, err)
+	}
+	recordExplicitConfigKeys(&cfg, data)
+
+	configBaseDir := filepath.Dir(configPath)
+	if absConfigPath, err := filepath.Abs(configPath); err == nil {
+		configBaseDir = filepath.Dir(absConfigPath)
+	}
+	if err := applyDefaultsAndNormalize(&cfg, configBaseDir); err != nil {
+		return nil, fmt.Errorf("failed to normalize config file %s: %w", configPath, err)
+	}
+	if err := validateConfig(&cfg); err != nil {
+		return nil, fmt.Errorf("config validation failed for %s: %w", configPath, err)
+	}
+	if err := initLogger(&cfg); err != nil {
+		return nil, fmt.Errorf("failed to initialize logger: %w", err)
+	}
+	return &cfg, nil
+}
+
+func resolveConfiguredPasswords(cfg *Config) error {
+	for i := range cfg.SapSystem {
+		envName := strings.TrimSpace(cfg.SapSystem[i].PasswordEnv)
+		if envName == "" {
+			continue
+		}
+		value, ok := os.LookupEnv(envName)
+		if !ok || value == "" {
+			return fmt.Errorf("SAP system %s references missing environment variable %s", cfg.SapSystem[i].SID, envName)
+		}
+		cfg.SapSystem[i].Password = value
+	}
+	return nil
 }
 
 func decodeConfigData(data []byte) ([]byte, error) {
@@ -259,16 +279,26 @@ func decodeWindowsANSI(data []byte) (string, error) {
 }
 
 func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
+	if cfg.ServerMode == "" {
+		cfg.ServerMode = defaultServerMode
+	}
+	cfg.ServerMode = strings.ToLower(strings.TrimSpace(cfg.ServerMode))
+	if cfg.ServerMode != "readonly" && cfg.ServerMode != "full" {
+		return fmt.Errorf("serverMode must be readonly or full")
+	}
+	if cfg.ExportRootDir == "" {
+		cfg.ExportRootDir = defaultExportRootDir
+	}
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = defaultLogLevel
 	}
 	if cfg.LogMaxSize <= 0 {
 		cfg.LogMaxSize = defaultLogMaxSize
 	}
-	if cfg.LogMaxBackups <= 0 {
+	if !cfg.logMaxBackupsSet {
 		cfg.LogMaxBackups = defaultLogBackups
 	}
-	if cfg.LogMaxAge <= 0 {
+	if !cfg.logMaxAgeSet {
 		cfg.LogMaxAge = defaultLogMaxAge
 	}
 	if cfg.LogFile == "" {
@@ -279,6 +309,12 @@ func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
 	}
 	if cfg.AuditResultDir == "" {
 		cfg.AuditResultDir = defaultAuditResultDir
+	}
+	if cfg.AuditResultMaxFiles <= 0 {
+		cfg.AuditResultMaxFiles = defaultAuditResultMaxFiles
+	}
+	if cfg.AuditResultMaxAgeDays <= 0 {
+		cfg.AuditResultMaxAgeDays = defaultAuditResultMaxAgeDays
 	}
 	if cfg.ComTaskTimeoutSeconds <= 0 {
 		cfg.ComTaskTimeoutSeconds = defaultComTaskTimeoutSeconds
@@ -305,13 +341,6 @@ func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
 		cfg.AuditLogLevel = cfg.LogLevel
 	}
 
-	// Smart dispatch defaults - enable by default
-	if cfg.SmartDispatch.QuickTimeoutSeconds <= 0 {
-		cfg.SmartDispatch.QuickTimeoutSeconds = defaultSmartDispatchQuickTimeout
-	}
-	// Default enabled for backward compatibility
-	cfg.SmartDispatch.Enabled = true
-
 	var err error
 	cfg.LogFile, err = normalizeLogPath(cfg.LogFile, baseDir)
 	if err != nil {
@@ -329,8 +358,18 @@ func applyDefaultsAndNormalize(cfg *Config, baseDir string) error {
 	if err != nil {
 		return fmt.Errorf("normalize workerLogDir: %w", err)
 	}
+	cfg.ExportRootDir, err = normalizeDirPath(cfg.ExportRootDir, baseDir)
+	if err != nil {
+		return fmt.Errorf("normalize exportRootDir: %w", err)
+	}
 
 	return nil
+}
+
+func recordExplicitConfigKeys(cfg *Config, data []byte) {
+	cfg.auditLogEnabledSet = yamlMappingHasKey(data, "auditLogEnabled")
+	cfg.logMaxBackupsSet = yamlMappingHasKey(data, "logMaxBackups")
+	cfg.logMaxAgeSet = yamlMappingHasKey(data, "logMaxAge")
 }
 
 func yamlMappingHasKey(data []byte, key string) bool {
@@ -375,7 +414,7 @@ func normalizeLogPath(path string, baseDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o700); err != nil {
 		return "", err
 	}
 	return absPath, nil
@@ -403,7 +442,7 @@ func normalizeDirPath(path string, baseDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(absPath, 0o755); err != nil {
+	if err := os.MkdirAll(absPath, 0o700); err != nil {
 		return "", err
 	}
 	return absPath, nil
@@ -425,7 +464,33 @@ func ParseLogLevel(level string) slog.Level {
 	}
 }
 
+// EnsureWritableFile fails startup when a log target cannot be opened. The
+// probe file is closed immediately; the rotating writer owns the long-lived
+// handle after startup.
+func EnsureWritableFile(path string) error {
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("log file path is empty")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create log directory: %w", err)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("open log file %s: %w", path, err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close log file probe %s: %w", path, err)
+	}
+	if err := SecurePath(path, false); err != nil {
+		return err
+	}
+	return nil
+}
+
 func initLogger(cfg *Config) error {
+	if err := EnsureWritableFile(cfg.LogFile); err != nil {
+		return err
+	}
 	level := ParseLogLevel(cfg.LogLevel)
 
 	logWriter := &lumberjack.Logger{
@@ -480,7 +545,8 @@ func validateConfig(cfg *Config) error {
 	return nil
 }
 
-// GetSapSystemBySID 根据 SID 获取 SAP 系统配置。
+// GetSapSystemBySID 根据 SID 精确获取 SAP 系统配置。
+// 登录目标不允许子串或前缀匹配；找不到时必须失败，避免误登录。
 func GetSapSystemBySID(sid string) (*SapSystem, error) {
 	cfg, err := GetConfig()
 	if err != nil {
@@ -490,29 +556,15 @@ func GetSapSystemBySID(sid string) (*SapSystem, error) {
 	mu.RLock()
 	defer mu.RUnlock()
 
-	searchKeyword := strings.ToLower(strings.Trim(sid, "*"))
-	for _, system := range cfg.SapSystem {
-		if strings.Contains(strings.ToLower(system.SID), searchKeyword) {
-			return &system, nil
+	searchSID := strings.ToUpper(strings.TrimSpace(sid))
+	if searchSID == "" {
+		return nil, fmt.Errorf("SAP system SID is required")
+	}
+	for i := range cfg.SapSystem {
+		if strings.EqualFold(strings.TrimSpace(cfg.SapSystem[i].SID), searchSID) {
+			return &cfg.SapSystem[i], nil
 		}
 	}
 
 	return nil, fmt.Errorf("SAP system with SID '%s' not found", sid)
-}
-
-// GetDefaultSapSystem 获取默认 SAP 系统配置。
-func GetDefaultSapSystem() (*SapSystem, error) {
-	cfg, err := GetConfig()
-	if err != nil {
-		return nil, err
-	}
-
-	mu.RLock()
-	defer mu.RUnlock()
-
-	if len(cfg.SapSystem) == 0 {
-		return nil, fmt.Errorf("no SAP systems configured")
-	}
-
-	return &cfg.SapSystem[0], nil
 }

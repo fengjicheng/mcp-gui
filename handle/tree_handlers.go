@@ -329,11 +329,21 @@ func (s *Server) handleTreeNode(ctx context.Context, request mcp.CallToolRequest
 	if action == "get_top" {
 		return s.treePipeReadResult(ctx, request, elementID, "read_get_top", "tree_node_get_top", nil)
 	}
-	return s.treePipeDispatchResult(ctx, request, elementID, action, "tree_node_"+action, nodeKey, itemName, map[string]interface{}{
+	payload := map[string]interface{}{
 		"node_key":  nodeKey,
 		"item_name": itemName,
 		"checked":   request.GetBool("checked", false),
-	})
+	}
+	if action == "item_press_button" {
+		sessionID, missingSession := s.requirePipeFastSessionID(request, "tree_item_press_button", elementID)
+		if missingSession != nil {
+			return missingSession, nil
+		}
+		if confirmation, allowed := s.requireActionConfirmation(request, "tree", "item.press_button", sessionID, elementID+"|"+nodeKey+"|"+itemName, payload); !allowed {
+			return confirmation, nil
+		}
+	}
+	return s.treePipeDispatchResult(ctx, request, elementID, action, "tree_node_"+action, nodeKey, itemName, payload)
 }
 
 // TreeItemHandler 统一项目级操作调度器（兼容入口，内部经 pipe worker 派发）。
@@ -361,11 +371,21 @@ func (s *Server) handleTreeItem(ctx context.Context, request mcp.CallToolRequest
 		}
 	}
 	treeAction := "item_" + action
-	return s.treePipeDispatchResult(ctx, request, elementID, treeAction, "tree_"+treeAction, nodeKey, itemName, map[string]interface{}{
+	payload := map[string]interface{}{
 		"node_key":  nodeKey,
 		"item_name": itemName,
 		"checked":   request.GetBool("checked", false),
-	})
+	}
+	if action == "press_button" {
+		sessionID, missingSession := s.requirePipeFastSessionID(request, "tree_item_press_button", elementID)
+		if missingSession != nil {
+			return missingSession, nil
+		}
+		if confirmation, allowed := s.requireActionConfirmation(request, "tree", "item.press_button", sessionID, elementID+"|"+nodeKey+"|"+itemName, payload); !allowed {
+			return confirmation, nil
+		}
+	}
+	return s.treePipeDispatchResult(ctx, request, elementID, treeAction, "tree_"+treeAction, nodeKey, itemName, payload)
 }
 
 // TreeContextMenuHandler 统一上下文菜单调度器。

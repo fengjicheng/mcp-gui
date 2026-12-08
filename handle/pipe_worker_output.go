@@ -1,9 +1,10 @@
 package handle
 
 import (
-	"strings"
 	"sync"
 )
+
+const maxSyncBufferBytes = 64 * 1024
 
 // syncBuffer is a concurrency-safe accumulator for pipe worker stdout/stderr.
 //
@@ -15,19 +16,29 @@ import (
 // serializes both sides under a mutex.
 type syncBuffer struct {
 	mu  sync.Mutex
-	buf strings.Builder
+	buf []byte
 }
 
 // Write satisfies io.Writer so syncBuffer can be assigned to cmd.Stdout/Stderr.
 func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	n := len(p)
+	if len(p) >= maxSyncBufferBytes {
+		b.buf = append(b.buf[:0], p[len(p)-maxSyncBufferBytes:]...)
+		return n, nil
+	}
+	if excess := len(b.buf) + len(p) - maxSyncBufferBytes; excess > 0 {
+		copy(b.buf, b.buf[excess:])
+		b.buf = b.buf[:len(b.buf)-excess]
+	}
+	b.buf = append(b.buf, p...)
+	return n, nil
 }
 
-// String returns the accumulated output captured so far.
+// String returns the bounded output tail captured so far.
 func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.String()
+	return string(b.buf)
 }
